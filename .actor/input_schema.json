@@ -33,21 +33,6 @@
       "editor": "number",
       "default": 20
     },
-    "dedupe": {
-      "title": "Deduplicate results",
-      "type": "boolean",
-      "description": "Remove duplicate job URLs from results (in-memory deduplication).",
-      "editor": "checkbox",
-      "default": true
-    },
-    "maxConcurrency": {
-      "title": "Max concurrency",
-      "type": "integer",
-      "description": "Maximum number of concurrent requests.",
-      "minimum": 1,
-      "default": 15,
-      "editor": "number"
-    },
     "proxyConfiguration": {
       "title": "Proxy configuration",
       "type": "object",

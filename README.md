@@ -41,8 +41,6 @@ A powerful web scraper for extracting job listings from Daijob.com, Japan's lead
 | `collectDetails` | boolean | Whether to visit job detail pages for full descriptions | `true` |
 | `results_wanted` | integer | Maximum number of jobs to collect | `100` |
 | `max_pages` | integer | Maximum number of search pages to visit | `20` |
-| `maxConcurrency` | integer | Maximum number of concurrent requests | `15` |
-| `dedupe` | boolean | Remove duplicate job URLs | `true` |
 | `proxyConfiguration` | object | Proxy settings for scraping | Apify Proxy |
 
 ## ?? Internal Search Options

@@ -18,8 +18,6 @@ async function main() {
             collectDetails = true,
             startUrl,
             proxyConfiguration,
-            dedupe = true,
-            maxConcurrency,
         } = input;
 
         const RESULTS_WANTED = Number.isFinite(+RESULTS_WANTED_RAW)
@@ -32,7 +30,6 @@ async function main() {
             results_wanted: RESULTS_WANTED,
             max_pages: MAX_PAGES,
             collectDetails,
-            dedupe,
         });
 
         const toAbs = (href, base = 'https://www.daijob.com/en/') => {
@@ -78,6 +75,8 @@ async function main() {
             { keyword: 'software engineer', location: '', category: '' },
         ];
         const INTERNAL_JSON_API_URLS = [];
+        const dedupe = true;
+        const maxConcurrency = 15;
         const preferJson = true;
         const useSitemap = false;
         const sitemapUrls = [
@@ -88,6 +87,8 @@ async function main() {
         const sitemapFallback = true;
         log.info('Search configuration (internal)', {
             searchOptionsCount: INTERNAL_SEARCH_OPTIONS.length,
+            dedupe,
+            maxConcurrency,
             preferJson,
             useSitemap,
             sitemapFallback,
