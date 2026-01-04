@@ -15,6 +15,8 @@ A powerful web scraper for extracting job listings from Daijob.com, Japan's lead
 - **Deduplication**: Built-in duplicate removal for clean datasets
 - **Proxy Integration**: Supports Apify Proxy for reliable scraping
 - **Structured Output**: Consistent JSON schema for easy data processing
+- **JSON-First Parsing**: Attempts JSON API/JSON responses first, then HTML
+- **Sitemap Seeding**: Optional sitemap discovery for resilient job URL coverage
 
 ## 📋 What You Can Scrape
 
@@ -35,15 +37,18 @@ A powerful web scraper for extracting job listings from Daijob.com, Japan's lead
 
 | Parameter | Type | Description | Default |
 |-----------|------|-------------|---------|
-| `keyword` | string | Job search keywords (e.g., "software engineer", "marketing manager") | - |
-| `location` | string | Location filter (e.g., "Tokyo", "Osaka", "Yokohama") | - |
 | `startUrl` | string | Specific Daijob search URL to start scraping from | - |
-| `startUrls` | array | Multiple Daijob URLs to scrape | - |
 | `collectDetails` | boolean | Whether to visit job detail pages for full descriptions | `true` |
 | `results_wanted` | integer | Maximum number of jobs to collect | `100` |
 | `max_pages` | integer | Maximum number of search pages to visit | `20` |
+| `maxConcurrency` | integer | Maximum number of concurrent requests | `15` |
 | `dedupe` | boolean | Remove duplicate job URLs | `true` |
 | `proxyConfiguration` | object | Proxy settings for scraping | Apify Proxy |
+
+## ?? Internal Search Options
+
+If `startUrl` is not provided, the actor uses internal search options defined in `src/main.js` under `INTERNAL_SEARCH_OPTIONS`. Edit those keywords/locations/categories (and optional JSON/sitemap settings) directly in code to change the default search behavior.
+
 
 ## 📤 Output Schema
 
@@ -69,11 +74,9 @@ Each scraped job is saved as a JSON object with the following structure:
 
 ## 🎯 Usage Examples
 
-### Basic Keyword Search
+### Default (internal search options)
 ```json
 {
-  "keyword": "software engineer",
-  "location": "Tokyo",
   "results_wanted": 50
 }
 ```
@@ -81,19 +84,18 @@ Each scraped job is saved as a JSON object with the following structure:
 ### Custom URL Scraping
 ```json
 {
-  "startUrl": "https://www.daijob.com/en/jobs/search/?keyword=marketing&location=Osaka",
+  "startUrl": "https://www.daijob.com/en/jobs/search_result?keyword=marketing&location=Osaka&job_post_language=1&page=1",
   "collectDetails": true,
   "results_wanted": 25
 }
 ```
 
-### Multiple URLs
+### Light Crawl (URLs only)
 ```json
 {
-  "startUrls": [
-    "https://www.daijob.com/en/jobs/search/?keyword=engineer",
-    "https://www.daijob.com/en/jobs/search/?keyword=designer&location=Tokyo"
-  ],
+  "startUrl": "https://www.daijob.com/en/jobs/search_result?keyword=engineer&job_post_language=1&page=1",
+  "collectDetails": false,
+  "results_wanted": 100,
   "max_pages": 5
 }
 ```
@@ -115,6 +117,7 @@ For best results, use Apify Proxy with residential IPs:
 - Set `results_wanted` to limit the number of jobs collected
 - Use `max_pages` to control pagination depth
 - Enable `dedupe` to avoid duplicate entries
+- Tune `maxConcurrency` based on proxy capacity and stability
 
 ## 📊 Dataset Views
 

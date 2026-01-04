@@ -3,6 +3,8 @@ import { Actor, log } from 'apify';
 import { CheerioCrawler, Dataset } from 'crawlee';
 import { load as cheerioLoad } from 'cheerio';
 import { HeaderGenerator } from 'header-generator';
+import { gotScraping } from 'got-scraping';
+import { gunzipSync } from 'zlib';
 
 // Top-level init for ESM actors
 await Actor.init();
@@ -11,17 +13,13 @@ async function main() {
     try {
         const input = (await Actor.getInput()) || {};
         const {
-            keyword = '',
-            location = '',
-            category = '',
             results_wanted: RESULTS_WANTED_RAW = 100,
-            max_pages: MAX_PAGES_RAW = 999,
+            max_pages: MAX_PAGES_RAW = 20,
             collectDetails = true,
             startUrl,
-            startUrls,
-            url,
             proxyConfiguration,
             dedupe = true,
+            maxConcurrency,
         } = input;
 
         const RESULTS_WANTED = Number.isFinite(+RESULTS_WANTED_RAW)
@@ -30,11 +28,7 @@ async function main() {
         const MAX_PAGES = Number.isFinite(+MAX_PAGES_RAW)
             ? Math.max(1, +MAX_PAGES_RAW)
             : 999;
-
         log.info('Starting Daijob scraper with input:', {
-            keyword,
-            location,
-            category,
             results_wanted: RESULTS_WANTED,
             max_pages: MAX_PAGES,
             collectDetails,
@@ -57,14 +51,48 @@ async function main() {
             return txt || null;
         };
 
+        const normalizeStartUrls = (urls) => {
+            if (!Array.isArray(urls)) return [];
+            return urls
+                .map((entry) => {
+                    if (!entry) return null;
+                    if (typeof entry === 'string') return entry;
+                    if (typeof entry.url === 'string') return entry.url;
+                    return null;
+                })
+                .filter(Boolean);
+        };
+
         const buildStartUrl = (kw, loc, cat) => {
             const u = new URL('https://www.daijob.com/en/jobs/search_result');
             if (kw) u.searchParams.set('keyword', String(kw).trim());
             if (loc) u.searchParams.set('location', String(loc).trim());
             if (cat) u.searchParams.set('category', String(cat).trim());
+            u.searchParams.set('job_post_language', '1');
             u.searchParams.set('page', '1');
             return u.href;
         };
+
+        // Edit this list to change default searches when startUrl is not provided.
+        const INTERNAL_SEARCH_OPTIONS = [
+            { keyword: 'software engineer', location: '', category: '' },
+        ];
+        const INTERNAL_JSON_API_URLS = [];
+        const preferJson = true;
+        const useSitemap = false;
+        const sitemapUrls = [
+            'https://www.daijob.com/sitemap.xml',
+            'https://www.daijob.com/en/sitemap.xml',
+        ];
+        const SITEMAP_MAX_URLS = 5000;
+        const sitemapFallback = true;
+        log.info('Search configuration (internal)', {
+            searchOptionsCount: INTERNAL_SEARCH_OPTIONS.length,
+            preferJson,
+            useSitemap,
+            sitemapFallback,
+            sitemapMaxUrls: SITEMAP_MAX_URLS,
+        });
 
         const isDetailUrl = (u) => {
             try {
@@ -77,12 +105,24 @@ async function main() {
 
         // Build initial URLs
         const initial = [];
-        if (Array.isArray(startUrls) && startUrls.length) initial.push(...startUrls);
-        if (startUrl) initial.push(startUrl);
-        if (url) initial.push(url);
-        if (!initial.length) initial.push(buildStartUrl(keyword, location, category));
+        if (startUrl) {
+            initial.push(startUrl);
+        } else {
+            const internalUrls = INTERNAL_SEARCH_OPTIONS.length
+                ? INTERNAL_SEARCH_OPTIONS.map(({ keyword, location, category }) =>
+                      buildStartUrl(keyword, location, category),
+                  )
+                : [buildStartUrl('', '', '')];
+            initial.push(...internalUrls);
+        }
 
-        log.info(`Built ${initial.length} initial URLs`);
+        const normalizedJsonApiUrls = normalizeStartUrls(INTERNAL_JSON_API_URLS);
+        log.info(
+            `Built ${initial.length} initial URLs and ${normalizedJsonApiUrls.length} JSON API URLs`,
+        );
+        log.info(
+            `Search source: ${startUrl ? 'startUrl input' : 'internal search options'}`,
+        );
 
         const proxyConf = proxyConfiguration
             ? await Actor.createProxyConfiguration({ ...proxyConfiguration })
@@ -101,6 +141,263 @@ async function main() {
             operatingSystems: ['windows', 'macos', 'linux'],
         });
 
+        const isProbablyJson = (body, contentType) => {
+            if (!body) return false;
+            if (contentType && /json/i.test(contentType)) return true;
+            const preview =
+                typeof body === 'string'
+                    ? body.trim().slice(0, 50)
+                    : body.toString('utf8', 0, 50).trim();
+            return preview.startsWith('{') || preview.startsWith('[');
+        };
+
+        const safeJsonParse = (body) => {
+            try {
+                if (body == null) return null;
+                const text = typeof body === 'string' ? body : body.toString('utf8');
+                return JSON.parse(text);
+            } catch {
+                return null;
+            }
+        };
+
+        const extractJobPostingFromValue = (value) => {
+            if (!value) return null;
+            if (Array.isArray(value)) {
+                for (const v of value) {
+                    const found = extractJobPostingFromValue(v);
+                    if (found) return found;
+                }
+                return null;
+            }
+            if (typeof value !== 'object') return null;
+
+            const t = value['@type'] || value.type;
+            if (t === 'JobPosting' || (Array.isArray(t) && t.includes('JobPosting'))) {
+                const hiringOrg = value.hiringOrganization || {};
+                const jobLoc = Array.isArray(value.jobLocation)
+                    ? value.jobLocation[0]
+                    : value.jobLocation;
+                let location = null;
+
+                if (jobLoc && jobLoc.address) {
+                    const addr = jobLoc.address;
+                    const parts = [
+                        addr.addressCountry,
+                        addr.addressRegion,
+                        addr.addressLocality,
+                        addr.streetAddress,
+                    ]
+                        .filter(Boolean)
+                        .map((s) => String(s).trim());
+                    if (parts.length) location = parts.join(' > ');
+                }
+
+                let salary = null;
+                if (value.baseSalary) {
+                    const bs = value.baseSalary;
+                    const cur = bs.currency || bs.salaryCurrency || '';
+                    const val = bs.value || {};
+                    const amountMin = val.minValue ?? val.value ?? null;
+                    const amountMax = val.maxValue ?? null;
+                    const unit = val.unitText || bs.unitText || '';
+                    const parts = [];
+                    if (cur) parts.push(String(cur));
+                    if (amountMin != null && amountMax != null) {
+                        parts.push(`${amountMin} - ${amountMax}`);
+                    } else if (amountMin != null) {
+                        parts.push(String(amountMin));
+                    }
+                    if (unit) parts.push(unit);
+                    if (parts.length) salary = parts.join(' ');
+                } else if (value.salary) {
+                    salary = String(value.salary);
+                }
+
+                const employmentType = value.employmentType || null;
+                const industry = value.industry || null;
+                const orgDescription =
+                    (hiringOrg &&
+                        (hiringOrg.description || hiringOrg.disambiguatingDescription)) ||
+                    null;
+
+                return {
+                    title: value.title || value.name || null,
+                    company: hiringOrg.name || null,
+                    date_posted: value.datePosted || null,
+                    description_html: value.description || null,
+                    location,
+                    salary,
+                    job_type: employmentType || null,
+                    industry: industry || null,
+                    company_info_html: orgDescription || null,
+                };
+            }
+
+            for (const v of Object.values(value)) {
+                const found = extractJobPostingFromValue(v);
+                if (found) return found;
+            }
+            return null;
+        };
+
+        const extractFromJsonApi = (json) => {
+            const jobPosting = extractJobPostingFromValue(json);
+            if (jobPosting) return jobPosting;
+            if (!json || typeof json !== 'object') return null;
+            const obj = Array.isArray(json) ? json.find((v) => v && typeof v === 'object') : json;
+            if (!obj) return null;
+
+            const pickFirst = (keys) => {
+                for (const key of keys) {
+                    const val = obj[key];
+                    if (val != null && val !== '') return val;
+                }
+                return null;
+            };
+
+            const companyVal = pickFirst(['company', 'company_name', 'companyName', 'employer']);
+            const locationVal = pickFirst(['location', 'job_location', 'jobLocation']);
+            const descriptionVal = pickFirst([
+                'description',
+                'job_description',
+                'jobDescription',
+                'detail',
+            ]);
+
+            return {
+                title: pickFirst(['title', 'job_title', 'jobTitle', 'position', 'name']),
+                company:
+                    typeof companyVal === 'object'
+                        ? companyVal.name || companyVal.title || null
+                        : companyVal || null,
+                date_posted: pickFirst(['date_posted', 'datePosted', 'posted_at', 'postedAt']),
+                description_html:
+                    typeof descriptionVal === 'string' ? descriptionVal : null,
+                location:
+                    typeof locationVal === 'string'
+                        ? locationVal
+                        : locationVal?.address?.addressRegion || null,
+                salary: pickFirst(['salary', 'baseSalary']),
+                job_type: pickFirst(['job_type', 'jobType', 'employment_type', 'employmentType']),
+                industry: pickFirst(['industry', 'sector']),
+                company_info_html: pickFirst(['company_info', 'companyInfo']),
+            };
+        };
+
+        const extractJobUrlsFromJson = (json) => {
+            const urls = new Set();
+            const visited = new Set();
+            const addUrl = (u) => {
+                if (!u) return;
+                const abs = toAbs(String(u), 'https://www.daijob.com');
+                if (abs && /\/en\/jobs\/detail\/\d+/i.test(abs)) urls.add(abs);
+            };
+            const addId = (id) => {
+                const str = String(id || '').trim();
+                if (/^\d+$/.test(str)) urls.add(`https://www.daijob.com/en/jobs/detail/${str}`);
+            };
+            const walk = (node) => {
+                if (!node || typeof node !== 'object') return;
+                if (visited.has(node)) return;
+                visited.add(node);
+                if (Array.isArray(node)) {
+                    node.forEach(walk);
+                    return;
+                }
+                addUrl(
+                    node.url ||
+                        node.detailUrl ||
+                        node.detail_url ||
+                        node.job_url ||
+                        node.jobUrl ||
+                        node.link,
+                );
+                if (node.id || node.job_id || node.jobId) {
+                    addId(node.id || node.job_id || node.jobId);
+                }
+                if (node.identifier?.value) addId(node.identifier.value);
+                for (const val of Object.values(node)) walk(val);
+            };
+            walk(json);
+            return [...urls];
+        };
+
+        const decodeXmlEntities = (value) => value.replace(/&amp;/g, '&');
+        const extractLocsFromSitemap = (xml) => {
+            const locs = [];
+            const re = /<loc>(.*?)<\/loc>/gi;
+            let match;
+            while ((match = re.exec(xml)) !== null) {
+                const loc = decodeXmlEntities(match[1].trim());
+                if (loc) locs.push(loc);
+            }
+            return locs;
+        };
+
+        const fetchUrlBuffer = async (urlToFetch) => {
+            const proxyUrl = proxyConf ? await proxyConf.newUrl() : undefined;
+            const response = await gotScraping({
+                url: urlToFetch,
+                proxyUrl,
+                responseType: 'buffer',
+                timeout: { request: 30000 },
+                headers: headerGenerator.getHeaders(),
+            });
+            return response;
+        };
+
+        const fetchSitemapXml = async (urlToFetch) => {
+            const response = await fetchUrlBuffer(urlToFetch);
+            const buffer = response.body;
+            const isGzip =
+                urlToFetch.endsWith('.gz') ||
+                /gzip/i.test(response.headers?.['content-encoding'] || '');
+            const xml = isGzip
+                ? gunzipSync(buffer).toString('utf8')
+                : buffer.toString('utf8');
+            return xml;
+        };
+
+        const collectJobUrlsFromSitemaps = async (seedUrls, limit) => {
+            const queue = [...seedUrls];
+            const seen = new Set();
+            const jobUrls = new Set();
+
+            while (queue.length && jobUrls.size < limit) {
+                const next = queue.shift();
+                if (!next || seen.has(next)) continue;
+                seen.add(next);
+
+                let xml;
+                try {
+                    xml = await fetchSitemapXml(next);
+                } catch (err) {
+                    log.warning(`Failed to fetch sitemap ${next}: ${err.message}`);
+                    continue;
+                }
+
+                const locs = extractLocsFromSitemap(xml);
+                if (/<sitemapindex/i.test(xml)) {
+                    for (const loc of locs) {
+                        if (!seen.has(loc)) queue.push(loc);
+                    }
+                    continue;
+                }
+
+                if (/<urlset/i.test(xml)) {
+                    for (const loc of locs) {
+                        if (/\/en\/jobs\/detail\/\d+/i.test(loc)) {
+                            jobUrls.add(loc);
+                            if (jobUrls.size >= limit) break;
+                        }
+                    }
+                }
+            }
+
+            return [...jobUrls];
+        };
+
         // --- JSON-LD extraction (JobPosting) -----------------
         function extractFromJsonLd($) {
             const scripts = $('script[type="application/ld+json"]');
@@ -109,70 +406,8 @@ async function main() {
                     const raw = $(scripts[i]).html() || '';
                     if (!raw.trim()) continue;
                     const parsed = JSON.parse(raw);
-                    const arr = Array.isArray(parsed) ? parsed : [parsed];
-
-                    for (const e of arr) {
-                        if (!e) continue;
-                        const t = e['@type'] || e.type;
-                        if (t === 'JobPosting' || (Array.isArray(t) && t.includes('JobPosting'))) {
-                            const hiringOrg = e.hiringOrganization || {};
-                            const jobLoc = e.jobLocation;
-                            let location = null;
-
-                            if (jobLoc && jobLoc.address) {
-                                const addr = jobLoc.address;
-                                const parts = [
-                                    addr.addressCountry,
-                                    addr.addressRegion,
-                                    addr.addressLocality,
-                                    addr.streetAddress,
-                                ]
-                                    .filter(Boolean)
-                                    .map((s) => String(s).trim());
-                                if (parts.length) location = parts.join(' > ');
-                            }
-
-                            let salary = null;
-                            if (e.baseSalary) {
-                                const bs = e.baseSalary;
-                                const cur = bs.currency || bs.salaryCurrency || '';
-                                const val = bs.value || {};
-                                const amountMin = val.minValue ?? val.value ?? null;
-                                const amountMax = val.maxValue ?? null;
-                                const unit = val.unitText || bs.unitText || '';
-                                const parts = [];
-                                if (cur) parts.push(String(cur));
-                                if (amountMin != null && amountMax != null) {
-                                    parts.push(`${amountMin} - ${amountMax}`);
-                                } else if (amountMin != null) {
-                                    parts.push(String(amountMin));
-                                }
-                                if (unit) parts.push(unit);
-                                if (parts.length) salary = parts.join(' ');
-                            } else if (e.salary) {
-                                salary = String(e.salary);
-                            }
-
-                            const employmentType = e.employmentType || null;
-                            const industry = e.industry || null;
-                            const orgDescription =
-                                (hiringOrg &&
-                                    (hiringOrg.description || hiringOrg.disambiguatingDescription)) ||
-                                null;
-
-                            return {
-                                title: e.title || e.name || null,
-                                company: hiringOrg.name || null,
-                                date_posted: e.datePosted || null,
-                                description_html: e.description || null,
-                                location,
-                                salary,
-                                job_type: employmentType || null,
-                                industry: industry || null,
-                                company_info_html: orgDescription || null,
-                            };
-                        }
-                    }
+                    const data = extractJobPostingFromValue(parsed);
+                    if (data) return data;
                 } catch {
                     // ignore broken JSON-LD
                 }
@@ -389,10 +624,17 @@ async function main() {
         }
 
         function findNextPage($, base, currentPage) {
-            let nextHref = $('a')
-                .filter((_, el) => $(el).text().trim().toLowerCase() === 'next')
-                .first()
-                .attr('href');
+            let nextHref =
+                $('a[rel="next"]').first().attr('href') ||
+                $('li.next a').first().attr('href') ||
+                $('a.next').first().attr('href');
+
+            if (!nextHref) {
+                nextHref = $('a')
+                    .filter((_, el) => $(el).text().trim().toLowerCase() === 'next')
+                    .first()
+                    .attr('href');
+            }
 
             if (!nextHref && Number.isFinite(currentPage)) {
                 const target = (currentPage + 1).toString();
@@ -406,8 +648,8 @@ async function main() {
         }
 
         // --- FAST & STEALTHY CONCURRENCY ---
-        const desiredConcurrency = Number.isFinite(+input.maxConcurrency)
-            ? Math.max(1, +input.maxConcurrency)
+        const desiredConcurrency = Number.isFinite(+maxConcurrency)
+            ? Math.max(1, +maxConcurrency)
             : 15; // 👈 default 15 for stealth
 
         log.info(`Using maxConcurrency = ${desiredConcurrency}`);
@@ -436,11 +678,36 @@ async function main() {
                     log.debug(`Requesting ${crawlingContext.request.url} with stealth headers`);
                 },
             ],
-            async requestHandler({ request, $, enqueueLinks, log: crawlerLog }) {
+            async requestHandler({
+                request,
+                $,
+                enqueueLinks,
+                log: crawlerLog,
+                response,
+                body,
+                session,
+            }) {
                 const label =
                     request.userData?.label ||
                     (isDetailUrl(request.url) ? 'DETAIL' : 'LIST');
                 const pageNo = request.userData?.pageNo || 1;
+                const contentType = response?.headers?.['content-type'] || '';
+                const responseBody = body ?? response?.body ?? null;
+                const bodyText =
+                    typeof responseBody === 'string'
+                        ? responseBody
+                        : responseBody?.toString('utf8') || '';
+                const isJson = isProbablyJson(responseBody, contentType);
+
+                if (response?.statusCode && [403, 429, 503].includes(response.statusCode)) {
+                    session?.markBad?.();
+                    throw new Error(`Blocked with status ${response.statusCode}`);
+                }
+
+                if (/access denied|request blocked|verify you are human|captcha/i.test(bodyText)) {
+                    session?.markBad?.();
+                    throw new Error('Blocked by anti-bot page');
+                }
 
                 // Micro-delay only on DETAIL pages for stealth
                 if (label === 'DETAIL') {
@@ -455,8 +722,67 @@ async function main() {
 
                 if (label === 'LIST') {
                     try {
-                        const links = findJobLinks($, request.url);
+                        let links = [];
+                        if (preferJson && (request.userData?.expectJson || isJson)) {
+                            const parsed = safeJsonParse(responseBody);
+                            if (parsed) {
+                                links = extractJobUrlsFromJson(parsed);
+                                if (!links.length) {
+                                    crawlerLog.warning(
+                                        `LIST ${request.url} JSON parsed but no job URLs found`,
+                                    );
+                                }
+                            }
+                        }
+
+                        if (!links.length && $) {
+                            links = findJobLinks($, request.url);
+                        }
                         crawlerLog.info(`LIST ${request.url} -> found ${links.length} job links`);
+
+                        if (!links.length && sitemapFallback && !request.userData?.sitemapTried) {
+                            const sitemapSeed =
+                                normalizeStartUrls(sitemapUrls).length > 0
+                                    ? normalizeStartUrls(sitemapUrls)
+                                    : [
+                                          'https://www.daijob.com/sitemap.xml',
+                                          'https://www.daijob.com/en/sitemap.xml',
+                                      ];
+                            crawlerLog.warning(
+                                `No links found, trying sitemap fallback (${sitemapSeed.length} seed URLs)`,
+                            );
+                            const sitemapJobUrls = await collectJobUrlsFromSitemaps(
+                                sitemapSeed,
+                                Math.min(SITEMAP_MAX_URLS, RESULTS_WANTED - saved),
+                            );
+                            const toEnqueue = sitemapJobUrls.filter(
+                                (u) => !dedupe || !seenUrls.has(u),
+                            );
+                            if (toEnqueue.length) {
+                                if (collectDetails) {
+                                    await enqueueLinks({
+                                        urls: toEnqueue,
+                                        userData: { label: 'DETAIL', sitemapTried: true },
+                                    });
+                                    toEnqueue.forEach((u) => seenUrls.add(u));
+                                    crawlerLog.info(
+                                        `Sitemap fallback enqueued ${toEnqueue.length} detail pages`,
+                                    );
+                                } else {
+                                    await Dataset.pushData(
+                                        toEnqueue.map((u) => ({ url: u, _source: 'sitemap' })),
+                                    );
+                                    toEnqueue.forEach((u) => seenUrls.add(u));
+                                    saved += toEnqueue.length;
+                                    crawlerLog.info(
+                                        `Sitemap fallback saved ${toEnqueue.length} job URLs`,
+                                    );
+                                }
+                            } else {
+                                crawlerLog.warning('Sitemap fallback found no new URLs');
+                            }
+                            return;
+                        }
 
                         if (collectDetails) {
                             const remaining = RESULTS_WANTED - saved;
@@ -489,7 +815,7 @@ async function main() {
                         }
 
                         if (saved < RESULTS_WANTED && pageNo < MAX_PAGES) {
-                            const next = findNextPage($, request.url, pageNo);
+                            const next = $ ? findNextPage($, request.url, pageNo) : null;
                             if (next) {
                                 await enqueueLinks({
                                     urls: [next],
@@ -516,15 +842,26 @@ async function main() {
 
                 try {
                     // Relaxed validation: any heading is enough
-                    if (!$('h1, h2, h3, h4').length) {
+                    if (!isJson && !$('h1, h2, h3, h4').length) {
                         crawlerLog.warn(
                             `Page ${request.url} does not look like a job detail (no headings)`,
                         );
                         return;
                     }
 
-                    const json = extractFromJsonLd($);
-                    const data = json ? { ...json } : {};
+                    let data = {};
+                    if (preferJson && isJson) {
+                        const parsed = safeJsonParse(responseBody);
+                        if (parsed) {
+                            const apiData = extractFromJsonApi(parsed);
+                            if (apiData) data = { ...apiData };
+                        }
+                    }
+
+                    if (!Object.keys(data).length && $) {
+                        const json = extractFromJsonLd($);
+                        if (json) data = { ...json };
+                    }
 
                     // Title
                     if (!data.title) {
@@ -687,12 +1024,45 @@ async function main() {
             },
         });
 
-        const initialRequests = initial.map((u) => ({
-            url: u,
-            userData: isDetailUrl(u)
-                ? { label: 'DETAIL' }
-                : { label: 'LIST', pageNo: 1 },
-        }));
+        const initialRequests = [];
+        normalizedJsonApiUrls.forEach((u) => {
+            initialRequests.push({
+                url: u,
+                userData: { label: 'LIST', pageNo: 1, expectJson: true },
+            });
+        });
+        initial.forEach((u) => {
+            initialRequests.push({
+                url: u,
+                userData: isDetailUrl(u)
+                    ? { label: 'DETAIL' }
+                    : { label: 'LIST', pageNo: 1 },
+            });
+        });
+
+        if (useSitemap) {
+            const sitemapSeed =
+                normalizeStartUrls(sitemapUrls).length > 0
+                    ? normalizeStartUrls(sitemapUrls)
+                    : ['https://www.daijob.com/sitemap.xml', 'https://www.daijob.com/en/sitemap.xml'];
+            log.info(`Collecting sitemap URLs from ${sitemapSeed.length} seed sitemap(s)`);
+            const sitemapJobUrls = await collectJobUrlsFromSitemaps(
+                sitemapSeed,
+                Math.min(SITEMAP_MAX_URLS, RESULTS_WANTED),
+            );
+            const toAdd = sitemapJobUrls.filter((u) => !dedupe || !seenUrls.has(u));
+            toAdd.forEach((u) => seenUrls.add(u));
+            if (collectDetails) {
+                toAdd.forEach((u) =>
+                    initialRequests.push({ url: u, userData: { label: 'DETAIL' } }),
+                );
+                log.info(`Sitemap added ${toAdd.length} job detail URLs`);
+            } else if (toAdd.length) {
+                await Dataset.pushData(toAdd.map((u) => ({ url: u, _source: 'sitemap' })));
+                saved += toAdd.length;
+                log.info(`Sitemap saved ${toAdd.length} job URLs`);
+            }
+        }
 
         await crawler.run(initialRequests);
         log.info(`Finished. Total jobs saved: ${saved}`);

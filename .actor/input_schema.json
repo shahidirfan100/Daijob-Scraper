@@ -1,26 +1,13 @@
 {
   "title": "Daijob Scraper",
-  "description": "Scrape jobs from Daijob.com. Provide either keyword/location OR a Daijob search URL (startUrl, url, or startUrls). Actor paginates and optionally scrapes detail pages.",
+  "description": "Scrape jobs from Daijob.com. Provide a single Daijob search URL or rely on internal search options configured in code. Actor paginates and optionally scrapes detail pages.",
   "type": "object",
   "schemaVersion": 1,
   "properties": {
     "startUrl": {
       "title": "Start URL",
       "type": "string",
-      "description": "Start scraping from a specific Daijob search URL. If provided, this will be used instead of Keyword/Location.",
-      "editor": "textfield"
-    },
-    "keyword": {
-      "title": "Keyword (if not using Start URL)",
-      "type": "string",
-      "description": "Job search keyword(s), e.g., 'Software Developer', 'Marketing Manager', 'Data Analyst'.",
-      "editor": "textfield",
-      "prefill": "software engineer"
-    },
-    "location": {
-      "title": "Location (if not using Start URL)",
-      "type": "string",
-      "description": "Location filter for Daijob search (e.g., 'Tokyo', 'Osaka').",
+      "description": "Start scraping from a specific Daijob search URL. If omitted, the actor uses internal search options in code.",
       "editor": "textfield"
     },
     "collectDetails": {
@@ -52,6 +39,14 @@
       "description": "Remove duplicate job URLs from results (in-memory deduplication).",
       "editor": "checkbox",
       "default": true
+    },
+    "maxConcurrency": {
+      "title": "Max concurrency",
+      "type": "integer",
+      "description": "Maximum number of concurrent requests.",
+      "minimum": 1,
+      "default": 15,
+      "editor": "number"
     },
     "proxyConfiguration": {
       "title": "Proxy configuration",
