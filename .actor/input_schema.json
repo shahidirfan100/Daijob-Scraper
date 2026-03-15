@@ -42,7 +42,7 @@
       "type": "object",
       "description": "Optional. Direct access works for the feed endpoint in most runs.",
       "editor": "proxy",
-      "default": []
+      "default": {}
     }
   },
   "required": [],
