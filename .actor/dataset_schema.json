@@ -10,14 +10,12 @@
           "company",
           "location",
           "salary",
-          "job_type",
+          "job_types",
           "industry",
           "working_hours",
-          "chinese_level",
-          "company_info",
-          "date_posted",
-          "description_html",
-          "description_text",
+          "english_level",
+          "japanese_level",
+          "job_contract_period",
           "url"
         ]
       },
@@ -40,16 +38,24 @@
             "label": "Salary",
             "format": "text"
           },
-          "job_type": {
-            "label": "Job Type",
+          "job_types": {
+            "label": "Job Types",
             "format": "text"
           },
           "industry": {
             "label": "Industry",
             "format": "text"
           },
-          "date_posted": {
-            "label": "Posted",
+          "english_level": {
+            "label": "English Level",
+            "format": "text"
+          },
+          "japanese_level": {
+            "label": "Japanese Level",
+            "format": "text"
+          },
+          "job_contract_period": {
+            "label": "Contract Period",
             "format": "text"
           },
           "url": {

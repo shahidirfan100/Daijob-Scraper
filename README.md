@@ -1,107 +1,203 @@
-# Daijob Scraper
+# Daijob Jobs Scraper
 
-[![Apify Actor](https://img.shields.io/badge/Apify-Actor-blue)](https://apify.com)
-[![Daijob Jobs](https://img.shields.io/badge/Jobs-Daijob.com-orange)](https://www.daijob.com/en/)
-[![Japan Jobs](https://img.shields.io/badge/Location-Japan-green)](https://www.daijob.com/en/)
+Extract detailed job listings from Daijob.com for research, monitoring, and analysis. Collect rich job records including company details, role categories, location data, language requirements, salary information, working conditions, and application links in a structured dataset.
 
-A powerful web scraper for extracting job listings from Daijob.com, Japan's leading job site for bilingual professionals and foreigners seeking work in Japan. This actor efficiently collects job data including titles, companies, locations, salaries, job types, industry, and detailed descriptions.
+---
 
-## 🚀 Key Features
+## Features
 
-- **Comprehensive Job Data**: Extracts detailed job information including titles, companies, locations, salaries, job types, industry, and full job descriptions
-- **Flexible Search Options**: Search by keywords, locations, or specific URLs
-- **Pagination Support**: Automatically handles multiple result pages
-- **Detail Extraction**: Optional deep scraping for complete job descriptions
-- **Deduplication**: Built-in duplicate removal for clean datasets
-- **Proxy Integration**: Supports Apify Proxy for reliable scraping
-- **Structured Output**: Consistent JSON schema for easy data processing
-- **JSON-First Parsing**: Attempts JSON API/JSON responses first, then HTML
-- **Sitemap Seeding**: Optional sitemap discovery for resilient job URL coverage
+- **Detailed job records** — Collect enriched Daijob listings with role, company, salary, language, and contract information.
+- **Search and detail coverage** — Start from a Daijob search page, a detail page, or the default Daijob jobs feed URL and receive detailed job output.
+- **Deduplicated dataset** — Prevent repeated jobs and return clean records without empty-value noise.
+- **Location and category breakdowns** — Capture job type, industry, and multi-level location paths for better filtering and reporting.
+- **Flexible collection size** — Control result volume with `results_wanted` and page depth with `max_pages`.
+- **Ready for automation** — Export structured job data for dashboards, spreadsheets, alerts, and downstream workflows.
 
-## 📋 What You Can Scrape
+---
 
-- Job titles and positions
-- Company names and information
-- Job locations (cities in Japan)
-- Salary ranges
-- Job types
-- Industry
-- Working hours
-- Chinese language level requirements
-- Company information
-- Posting dates
-- Job descriptions (HTML and plain text)
-- Direct job URLs
+## Use Cases
 
-## 🔧 Input Parameters
+### Recruitment Research
+Track active multilingual and international job openings on Daijob. Build talent-market snapshots by role, company, location, and language expectations.
 
-| Parameter | Type | Description | Default |
-|-----------|------|-------------|---------|
-| `startUrl` | string | Specific Daijob search URL to start scraping from | - |
-| `collectDetails` | boolean | Whether to visit job detail pages for full descriptions | `true` |
-| `results_wanted` | integer | Maximum number of jobs to collect | `100` |
-| `max_pages` | integer | Maximum number of search pages to visit | `20` |
-| `proxyConfiguration` | object | Proxy settings for scraping | Apify Proxy |
+### Market Intelligence
+Monitor hiring demand across industries and regions in Japan. Compare salary visibility, hiring themes, and employer activity over time.
 
-## ?? Internal Search Options
+### Job Board Analysis
+Create datasets for category analysis, location clustering, and opportunity tracking. Review how positions are distributed across job types and industries.
 
-If `startUrl` is not provided, the actor uses internal search options defined in `src/main.js` under `INTERNAL_SEARCH_OPTIONS`. Edit those keywords/locations/categories (and optional JSON/sitemap settings) directly in code to change the default search behavior.
+### Lead Generation
+Identify companies actively hiring for bilingual, technical, and international-facing roles. Use application links and company details to support outreach workflows.
 
+### Career Opportunity Monitoring
+Follow new openings that match specific search URLs or saved result pages. Collect structured detail fields for reporting or personal job tracking.
 
-## 📤 Output Schema
+---
 
-Each scraped job is saved as a JSON object with the following structure:
+## Input Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `startUrl` | String | No | `https://www.daijob.com/en/jobs/feed/0/feed.atom` | Optional Daijob URL. Search-result URLs, detail URLs, and the default feed URL are all accepted. |
+| `collectDetails` | Boolean | No | `false` | Compatibility field retained in the input. Detailed job records are included in output. |
+| `results_wanted` | Integer | No | `20` | Maximum number of jobs to collect. |
+| `max_pages` | Integer | No | `1` | Maximum number of Daijob result pages to scan for job links. |
+| `proxyConfiguration` | Object | No | `{}` | Optional proxy settings for more stable collection. |
+
+---
+
+## Output Data
+
+Each dataset item can include the following fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `job_id` | String | Daijob job identifier from the detail page URL. |
+| `source` | String | Source marker for the collected job record. |
+| `locale` | String | Page locale, such as `en`. |
+| `url` | String | Canonical Daijob detail page URL. |
+| `search_url` | String | Search-result page where the job was discovered. |
+| `title` | String | Job title. |
+| `company` | String | Company name. |
+| `job_types` | Array | One or more Daijob role categories. |
+| `industry` | String or Array | Industry classification shown on the job page. |
+| `location_path` | Array | Hierarchical location path such as region, country, prefecture, and city. |
+| `location` | String | Human-readable location path. |
+| `description_text` | String | Plain-text job description. |
+| `description_html` | String | Clean HTML version of the job description. |
+| `company_info` | String | Clean company information text. |
+| `working_hours` | String | Working-hours summary when available. |
+| `job_requirements` | String | Requirements and qualification summary. |
+| `english_level` | String | English proficiency level. |
+| `japanese_level` | String | Japanese proficiency level. |
+| `chinese_level` | String | Chinese proficiency level when available. |
+| `salary` | String | Salary summary from the listing. |
+| `other_salary_description` | String | Additional salary and benefits details. |
+| `holidays` | String | Holiday and leave information. |
+| `job_contract_period` | String | Contract or employment period details. |
+| `nearest_station` | String | Commute and nearest-station information. |
+| `apply_url` | String | Direct Daijob apply link. |
+| `like_url` | String | Daijob save or like link. |
+| `detail_page_title` | String | Full detail-page title text. |
+
+---
+
+## Usage Examples
+
+### Basic Collection
 
 ```json
 {
-  "title": "Software Engineer",
-  "company": "Tech Company Inc.",
-  "location": "Tokyo",
-  "salary": "JPY 4000K - JPY 6000K",
-  "job_type": "IT/Engineering - Software Development",
-  "industry": "Information Technology",
-  "working_hours": "9:00 AM - 6:00 PM",
-  "chinese_level": "Business Conversation Level",
-  "company_info": "Company information...",
-  "date_posted": "2025-11-13",
-  "description_html": "<p>Detailed job description...</p>",
-  "description_text": "Plain text version of the job description",
-  "url": "https://www.daijob.com/en/jobs/detail/12345"
+  "results_wanted": 20
 }
 ```
 
-## 🎯 Usage Examples
+### Search URL Collection
 
-### Default (internal search options)
 ```json
 {
-  "results_wanted": 50
+  "startUrl": "https://www.daijob.com/en/jobs/search_result?job_post_language=1&page=1",
+  "results_wanted": 50,
+  "max_pages": 3
 }
 ```
 
-### Custom URL Scraping
+### Single Detail Page
+
 ```json
 {
-  "startUrl": "https://www.daijob.com/en/jobs/search_result?keyword=marketing&location=Osaka&job_post_language=1&page=1",
-  "collectDetails": true,
-  "results_wanted": 25
+  "startUrl": "https://www.daijob.com/en/jobs/detail/1514345"
 }
 ```
 
-### Light Crawl (URLs only)
+### Higher-Volume Collection With Proxy
+
 ```json
 {
-  "startUrl": "https://www.daijob.com/en/jobs/search_result?keyword=engineer&job_post_language=1&page=1",
-  "collectDetails": false,
+  "startUrl": "https://www.daijob.com/en/jobs/search_result?job_post_language=1",
   "results_wanted": 100,
-  "max_pages": 5
+  "max_pages": 20,
+  "proxyConfiguration": {
+    "useApifyProxy": true,
+    "apifyProxyGroups": ["RESIDENTIAL"]
+  }
 }
 ```
 
-## ⚙️ Configuration
+---
 
-### Proxy Settings
-For best results, use Apify Proxy with residential IPs:
+## Sample Output
+
+```json
+{
+  "job_id": "1514711",
+  "source": "search-detail-html",
+  "locale": "en",
+  "url": "https://www.daijob.com/en/jobs/detail/1514711",
+  "search_url": "https://www.daijob.com/en/jobs/search_result?job_post_language=1&page=5",
+  "title": "[No experience necessary] Data center operations staff (night shift) | Access control and receiving of goods | Work location: Toyosu",
+  "company": "PTS Japan Co., Ltd./PTS Japan K.K",
+  "job_types": [
+    "IT (Other) - Other",
+    "Administrative - Other"
+  ],
+  "industry": "Consulting - Other",
+  "location_path": [
+    "Asia",
+    "Japan",
+    "Tokyo"
+  ],
+  "location": "Asia / Japan / Tokyo",
+  "description_text": "You will be responsible for nighttime operational support at a data center that operates 24 hours a day, 365 days a year...",
+  "description_html": "<p>You will be responsible for nighttime operational support at a data center...</p>",
+  "company_info": "PTS Japan is a project management consulting company...",
+  "working_hours": "Night Shift (12-hour shift) Example: 8:00 PM - 8:00 AM (with breaks)...",
+  "job_requirements": "Basic PC skills, ability to work night shifts, and an interest in IT infrastructure...",
+  "english_level": "Daily Conversation Level (TOEIC 475-730)",
+  "japanese_level": "Fluent(JLPT Level 1 or N1)",
+  "salary": "JPY - Japanese Yen JPY 3500K - JPY 4500K",
+  "other_salary_description": "Fully equipped with social insurance Full transportation allowance contract employee",
+  "holidays": "Approximately 14-16 days of work per month (shift work) Paid leave Bereavement leave",
+  "job_contract_period": "contract employee",
+  "nearest_station": "Data center in the Toyosu area, Koto Ward, Tokyo...",
+  "apply_url": "https://www.daijob.com/en/member/gotoapply/1514711"
+}
+```
+
+---
+
+## Tips for Best Results
+
+### Use Relevant Daijob URLs
+
+- Start with working Daijob search-result URLs for focused collection.
+- Use a specific detail page when you only need one job record.
+- Keep the default URL for broad multilingual job discovery.
+
+### Balance Depth and Speed
+
+- Start with `results_wanted: 20` for quick verification.
+- Increase `max_pages` when you want broader coverage from a search page.
+- Match `results_wanted` to your real reporting need instead of collecting unnecessary volume.
+
+### Improve Stability
+
+- Use residential proxies for larger collection runs.
+- Retry with a smaller page range if you only need a narrow sample.
+- Keep a stable search URL when comparing results over time.
+
+### Work With Structured Fields
+
+- Use `job_types`, `industry`, and `location_path` for grouping and filtering.
+- Use `description_text` for analysis and `description_html` when you need formatted description content.
+- Use the remaining top-level fields directly without extra nested cleanup.
+
+---
+
+## Proxy Configuration
+
+For more stable larger runs, residential proxies are recommended:
+
 ```json
 {
   "proxyConfiguration": {
@@ -111,65 +207,62 @@ For best results, use Apify Proxy with residential IPs:
 }
 ```
 
-### Performance Tuning
-- Set `results_wanted` to limit the number of jobs collected
-- Use `max_pages` to control pagination depth
-- Enable `dedupe` to avoid duplicate entries
-- Tune `maxConcurrency` based on proxy capacity and stability
+---
 
-## 📊 Dataset Views
+## Integrations
 
-The actor provides multiple dataset views for different use cases:
+Connect your dataset with:
 
-- **Overview**: Table view with key job information
-- **Detailed**: Full job descriptions and metadata
-- **Company Analysis**: Grouped by company
-- **Location Analysis**: Jobs by location
+- **Google Sheets** — Review job listings in a spreadsheet.
+- **Airtable** — Build searchable recruiting or market-intelligence databases.
+- **Slack** — Send alerts for new matching openings.
+- **Webhooks** — Deliver datasets to custom services.
+- **Make** — Build automated reporting and notification scenarios.
+- **Zapier** — Trigger follow-up actions from new results.
 
-## 💰 Cost Optimization
+### Export Formats
 
-- **Free Tier**: Up to 100 jobs per run
-- **Paid Usage**: $0.50 per 1000 jobs
-- **Proxy Costs**: Additional charges for proxy usage
-- **Tips**: Use specific keywords and locations to reduce result volume
-
-## 🔍 SEO Keywords
-
-Daijob scraper, job scraper Japan, Daijob jobs, Japan job listings, bilingual jobs Japan, foreign jobs Tokyo, Osaka jobs, Japanese job market, international jobs Japan, Daijob data extraction, job scraping tool, employment data Japan
-
-## 📈 Use Cases
-
-- **Job Market Analysis**: Track job trends in Japan
-- **Recruitment Research**: Find candidates for specific roles
-- **Company Intelligence**: Monitor hiring patterns
-- **Career Planning**: Research job opportunities
-- **Market Research**: Analyze salary ranges and requirements
-
-## ⚠️ Important Notes
-
-- Respect Daijob's terms of service
-- Use reasonable request limits to avoid rate limiting
-- The actor handles pagination automatically
-- Results are deduplicated by default
-- Some jobs may require Japanese language skills
-
-## 🆘 Troubleshooting
-
-### Common Issues
-- **No results found**: Check keyword spelling and location filters
-- **Rate limiting**: Reduce `results_wanted` or add delays
-- **Incomplete data**: Ensure `collectDetails` is enabled for full descriptions
-
-### Best Practices
-- Start with small result sets for testing
-- Use specific keywords for better results
-- Monitor your usage to optimize costs
-- Review output data for completeness
-
-## 📞 Support
-
-For issues or feature requests, please check the Apify community forums or contact support through the Apify platform.
+- **JSON** — For developers and automated workflows.
+- **CSV** — For spreadsheet analysis.
+- **Excel** — For business reporting.
+- **XML** — For system integrations.
 
 ---
 
-*This actor is designed for research and analysis purposes. Always comply with website terms of service and applicable laws.*
+## Frequently Asked Questions
+
+### Can I use a Daijob search URL?
+Yes. A Daijob search-result URL is the best starting point when you want a focused dataset for a specific query or filter combination.
+
+### Can I scrape a single job page?
+Yes. If `startUrl` points to a Daijob detail page, the actor returns the structured record for that job.
+
+### How many jobs can I collect?
+You can collect as many as are available within your selected page range and result limit. Increase `max_pages` when your search spans many result pages.
+
+### Why are some fields missing on certain jobs?
+Some Daijob listings do not publish every field. When the source page does not provide a section, that field is omitted from the dataset instead of being filled with empty values.
+
+### Are duplicate jobs removed?
+Yes. Jobs are deduplicated by unique listing identity before dataset output.
+
+### Does the actor include apply links?
+Yes. When available, the output includes direct Daijob apply links and save links.
+
+---
+
+## Support
+
+For issues or feature requests, use the Apify Console support options for this actor.
+
+### Resources
+
+- [Apify Documentation](https://docs.apify.com/)
+- [Apify API Reference](https://docs.apify.com/api/v2)
+- [Scheduling Runs](https://docs.apify.com/platform/schedules)
+
+---
+
+## Legal Notice
+
+This actor is intended for legitimate data collection, research, and monitoring use cases. Users are responsible for ensuring compliance with website terms of service and applicable laws, and for using collected data responsibly.
