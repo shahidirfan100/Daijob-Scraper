@@ -5,9 +5,14 @@ import { chromium } from 'playwright-core';
 
 const DEFAULT_RESULTS_WANTED = 40;
 const DATASET_PUSH_BATCH_SIZE = 10;
+const DETAIL_CONCURRENCY = 8;
+const SEARCH_CONCURRENCY = 4;
 const REQUEST_TIMEOUT_MS = 30_000;
 const BROWSER_TIMEOUT_MS = 90_000;
-const DETAIL_CONCURRENCY = 8;
+const SESSION_STORE_NAME = 'daijob-session';
+const SESSION_MAX_AGE_MS = 5 * 60 * 1000;
+const DETAIL_STORE_NAME = 'daijob-details';
+const DETAIL_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_SEARCH_URL = 'https://www.daijob.com/en/jobs/search_result';
 const DEFAULT_BOOTSTRAP_URL = 'https://www.daijob.com/en/jobs/search?in_japan=true&pg=0';
 const SEARCH_URL_PATTERN = /\/jobs\/search_result/i;
@@ -207,6 +212,7 @@ let wafSession;
 let bootstrapUrl;
 let runProxyUrl;
 let refreshPromise;
+let detailStore;
 
 async function acquireSession(url, proxyUrl) {
     const browser = await chromium.launch({
@@ -261,11 +267,46 @@ async function acquireSession(url, proxyUrl) {
     }
 }
 
+async function loadCachedSession() {
+    try {
+        const store = await Actor.openKeyValueStore(SESSION_STORE_NAME);
+        const cached = await store.getValue('session');
+        if (cached?.cookieHeader && Date.now() - Number(cached.savedAt) < SESSION_MAX_AGE_MS) {
+            return cached;
+        }
+    } catch (error) {
+        log.warning(`Could not read the cached Daijob session: ${error.message}`);
+    }
+    return null;
+}
+
+async function saveSession(session) {
+    try {
+        const store = await Actor.openKeyValueStore(SESSION_STORE_NAME);
+        await store.setValue('session', { cookieHeader: session.cookieHeader, savedAt: Date.now() });
+    } catch (error) {
+        log.warning(`Could not save the Daijob session: ${error.message}`);
+    }
+}
+
+async function getSession(url, proxyUrl) {
+    const cached = await loadCachedSession();
+    if (cached) {
+        log.info('Using cached Daijob session');
+        return { cookieHeader: cached.cookieHeader };
+    }
+
+    const session = await acquireSession(url, proxyUrl);
+    await saveSession(session);
+    return session;
+}
+
 async function refreshSession() {
     if (!refreshPromise) {
         refreshPromise = acquireSession(bootstrapUrl, runProxyUrl)
-            .then((session) => {
+            .then(async (session) => {
                 wafSession = session;
+                await saveSession(session);
                 log.info('Refreshed Daijob anti-bot session');
             })
             .finally(() => {
@@ -628,14 +669,11 @@ async function collectSearchTargets(searchUrl, resultsWanted) {
     const initialUrl = new URL(searchUrl);
     const firstPage = normalizeNumber(initialUrl.searchParams.get('page'), 1, { min: 1, max: 9999 });
     let maxPage = firstPage;
-    let page = firstPage;
 
-    while (page <= maxPage) {
+    const addPage = (page, html) => {
+        if (resultsWanted !== Infinity && targets.length >= resultsWanted) return;
+
         const pageUrl = withPage(searchUrl, page);
-        const html = await requestHtml(pageUrl);
-        const discovered = extractPaginationInfo(html);
-        maxPage = Math.max(maxPage, discovered.maxPage);
-
         const pageTargets = extractDetailTargets(html, pageUrl);
         let added = 0;
 
@@ -653,10 +691,28 @@ async function collectSearchTargets(searchUrl, resultsWanted) {
             added,
             total: targets.length,
         });
+    };
 
+    const firstHtml = await requestHtml(withPage(searchUrl, firstPage));
+    maxPage = Math.max(maxPage, extractPaginationInfo(firstHtml).maxPage);
+    addPage(firstPage, firstHtml);
+
+    for (let start = firstPage + 1; start <= maxPage; start += SEARCH_CONCURRENCY) {
         if (resultsWanted !== Infinity && targets.length >= resultsWanted) break;
-        if (!added || page >= maxPage) break;
-        page += 1;
+
+        const pageNumbers = [];
+        for (let page = start; page < start + SEARCH_CONCURRENCY && page <= maxPage; page += 1) {
+            pageNumbers.push(page);
+        }
+
+        const htmls = await Promise.all(
+            pageNumbers.map((page) => requestHtml(withPage(searchUrl, page))),
+        );
+
+        for (let index = 0; index < htmls.length; index += 1) {
+            if (resultsWanted !== Infinity && targets.length >= resultsWanted) break;
+            addPage(pageNumbers[index], htmls[index]);
+        }
     }
 
     return targets;
@@ -687,6 +743,8 @@ try {
     const resultsLimit = resultsWanted === 0 ? Infinity : resultsWanted;
     const collectDetails = input.collectDetails !== false;
 
+    detailStore = await Actor.openKeyValueStore(DETAIL_STORE_NAME);
+
     const hasProxyConfig =
         !!input.proxyConfiguration
         && typeof input.proxyConfiguration === 'object'
@@ -710,7 +768,10 @@ try {
         collect_details: collectDetails,
     });
 
-    wafSession = await acquireSession(bootstrapUrl, proxyUrl);
+    wafSession = await getSession(bootstrapUrl, proxyUrl);
+    if (!wafSession.html) {
+        wafSession.html = await requestBody(bootstrapUrl);
+    }
 
     if (startPoint.type === 'detail') {
         const jobId = startPoint.url.match(DETAIL_URL_PATTERN)?.[1] || null;
@@ -742,7 +803,7 @@ try {
 
         log.info('Discovered jobs', { total: targets.length, search_url: searchUrl });
 
-        const stats = { failedDetails: 0 };
+        const stats = { failedDetails: 0, cacheHits: 0 };
         let saved = 0;
         const totalBatches = Math.ceil(targets.length / DATASET_PUSH_BATCH_SIZE);
 
@@ -751,9 +812,22 @@ try {
             const records = await mapWithConcurrency(chunk, DETAIL_CONCURRENCY, async (target) => {
                 if (!collectDetails) return target.card;
 
+                const cacheKey = `detail-${target.job_id}`;
+                const cached = await detailStore.getValue(cacheKey);
+                if (cached?.record && Date.now() - Number(cached.savedAt) < DETAIL_CACHE_MAX_AGE_MS) {
+                    stats.cacheHits += 1;
+                    return { ...cached.record, search_url: target.search_url };
+                }
+
                 try {
                     const html = await requestHtml(target.url);
-                    return parseDetailPage(html, target);
+                    const record = parseDetailPage(html, target);
+                    try {
+                        await detailStore.setValue(cacheKey, { record, savedAt: Date.now() });
+                    } catch (error) {
+                        log.warning(`Could not cache job ${target.job_id}: ${error.message}`);
+                    }
+                    return record;
                 } catch (error) {
                     stats.failedDetails += 1;
                     log.warning(`Falling back to search card: ${target.url}`, {
@@ -787,6 +861,7 @@ try {
             requested: resultsWanted === 0 ? 'all' : resultsWanted,
             discovered: targets.length,
             failed_details: stats.failedDetails,
+            cache_hits: stats.cacheHits,
             mode: 'search',
         });
     }

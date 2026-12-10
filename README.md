@@ -107,6 +107,18 @@ Collect every English job in Singapore:
 }
 ```
 
+Collect a fast list without opening job pages:
+
+```json
+{
+  "keyword": "engineer",
+  "results_wanted": 200,
+  "collectDetails": false
+}
+```
+
+Card-only mode returns title, company, location, salary, Japanese level, and a description snippet. Use it when you need the whole list quickly.
+
 Run a saved search URL with all of its filters, starting from page 2:
 
 ```json
@@ -163,6 +175,8 @@ One record from a real run, with long sections shortened:
 - `results_wanted` caps the run after deduplication. `0` means every page.
 - Pagination stops when Daijob has no more result pages or every job on a page was already seen.
 - If one detail page fails to open, the Actor keeps that job as a card record and continues. The run summary reports how many detail pages failed.
+- Detail collection opens one page per job. A 200-job detail run makes 200 page requests, so card-only mode is much faster for large lists.
+- Repeat runs reuse job details collected in the last seven days, so scheduled runs only fetch new jobs.
 - Salaries stay in the text Daijob publishes. The Actor does not convert currencies or estimate missing pay.
 - Jobs change and close. A record reflects the page at run time, not a guarantee that the role is still open.
 

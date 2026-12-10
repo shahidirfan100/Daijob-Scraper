@@ -138,6 +138,35 @@ used once per run for the cookie only; data requests are HTTP.
 - `working_a_locations[]=102` alone: "No jobs" (area ancestor required).
 - `/jobs/location_select` with `aa`/`la` params: empty 200 (wrong contract;
   correct params are `select_obj` and `parent_id`).
+- `/api`, `/api/jobs`, `/api/v1/jobs`, `/en/api/jobs`: 403 from the web server
+  for the whole namespace. Not a usable endpoint.
+- `search_result.json`, `?format=json`, `search_result?format=json`: HTML
+  responses (or a 60-byte stub), never JSON.
+- Mobile site `/m/en/jobs/search_result`: 404. No mobile HTML variant.
+- Search page and pagination XHR capture: only analytics requests. The result
+  pages are full document loads; no job-data XHR exists.
+- Search pages have no JSON-LD. Detail pages have one `JobPosting` JSON-LD
+  block, but it covers a single job and does not replace the detail request.
+
+## Performance notes
+
+- Every detail record needs one page request. At 200 jobs that is 200 requests,
+  and the site rate-limits bursts with a new challenge.
+- Search pages are fetched four at a time after page 1; the earlier sequential
+  loop spent about 2.6 s per page.
+- The WAF session is cached in the named key-value store `daijob-session` for
+  five minutes. A run inside that window skips the browser bootstrap.
+- Detail records are cached in the named store `daijob-details` for seven days.
+  Repeat runs skip page requests for jobs already collected and only fetch new
+  or expired records.
+- Detail concurrency was tested at 20: 45 details produced 5 card fallbacks and
+  a session refresh. A cloud run at 12 concurrency finished 100 details in 5m48s
+  with 52 card fallbacks. Concurrency 8 is the reliable default. Card-only mode
+  (`collectDetails: false`) avoids the detail requests entirely and is the fast
+  path for large result sets.
+- Measured on 2026-12-10: 30 details cold (browser bootstrap, no cache) took
+  95 s; the same run again took 25 s with the session and all 30 details from
+  cache. 100 cards took 22 s with a warm session and 32 s cold.
 
 ## Failure log
 
