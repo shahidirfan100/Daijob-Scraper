@@ -2,7 +2,7 @@ Collect current Daijob jobs from the public Atom feed and save one dataset item 
 
 ## What does Daijob Scraper do?
 
-It downloads the Daijob jobs feed, parses each entry, and stores the result in the Apify dataset. You choose how many jobs to keep with `results_wanted`, and the Actor saves between 1 and 40 listings from the selected feed. Each record answers four questions: who is hiring, what the role is, what the job involves, and where to read the original posting.
+It downloads the Daijob jobs feed, parses each entry, and stores the result in the Apify dataset. By default it saves every job in the feed; set `results_wanted` to keep a smaller number. Each record answers four questions: who is hiring, what the role is, what the job involves, and where to read the original posting.
 
 ## Why use Daijob Scraper?
 
@@ -12,16 +12,16 @@ Manual collection means clicking through dozens of listings and copying text int
 - Records keep a stable `job_id` taken from the listing URL, which makes repeat runs easy to compare and deduplicate.
 - `company` and `title` are split from the feed title, so you can group by employer without cleaning the text yourself.
 - Job descriptions arrive twice: readable plain text in `description_text` and lightly cleaned markup in `description_html`.
-- `results_wanted` sets an exact cap per run, from a single listing to the whole feed.
+- `results_wanted` caps a run when you need a smaller sample, and leaving it empty keeps every job in the feed.
 - No login, API key, or browser is required, and a run finishes in seconds.
 
 ## How do you run Daijob Scraper?
 
 1. Open the Actor in Apify Console and keep the default input, or paste a Daijob feed URL into `Feed URL`.
-2. Set `Maximum number of jobs` if you do not want all 20 default listings.
+2. Set `Maximum number of jobs` only if you want fewer listings than the feed contains. Leave it empty to collect all of them.
 3. Click Start. When the run finishes, open the Dataset tab to see one row per job.
 
-The smallest valid input:
+The smallest valid input is an empty object, which collects the whole feed. To keep five listings:
 
 ```json
 {
@@ -57,10 +57,10 @@ Fields are omitted when the feed leaves them empty, so not every record has ever
 | Input | Type | Default | Description |
 |-------|------|---------|-------------|
 | `startUrl` | String | `https://www.daijob.com/en/jobs/feed/0/feed.atom` | Daijob Atom feed URL. Only `www.daijob.com` feed URLs are accepted. |
-| `results_wanted` | Integer | `20` | Jobs to keep, 1 to 40. The feed currently publishes 40 entries. |
+| `results_wanted` | Integer | All jobs | Optional cap. Leave empty to keep every job in the feed. |
 | `proxyConfiguration` | Object | `{}` | Optional Apify Proxy settings. The feed usually runs without a proxy. |
 
-The Actor does not accept search result pages, detail page URLs, keyword filters, or location filters. Daijob blocks scripted access to those pages, so a run that needs them has to use a browser-based tool. A search or detail URL is rejected with a clear error instead of returning an empty dataset.
+The Actor does not accept search result pages, detail page URLs, keyword filters, or location filters. Daijob's search page accepts `keywords` and `working_a_locations[]`, but AWS WAF serves a CAPTCHA instead of results to HTTP clients, so those filters cannot work without a browser. A search, detail, or filtered feed URL (one with a query string) is rejected with a clear error instead of returning an empty dataset.
 
 ## Example runs
 
@@ -141,13 +141,17 @@ The feed endpoint currently lists 40 jobs per page, and page 1 and later are emp
 
 Use `https://www.daijob.com/jobs/feed/0/feed.atom` as `startUrl`. Records are then tagged with `"locale": "ja"` and titles and descriptions stay in Japanese.
 
+### Can I filter by keyword or location?
+
+Not with this Actor. Daijob's search URL supports a `keywords` parameter and `working_a_locations[]` for location IDs, but the search page answers HTTP clients with an AWS WAF CAPTCHA, so no results come back. The feed carries the full current list and has no filter parameters of its own.
+
 ### Can I use a Daijob search URL?
 
 No. Only Atom feed URLs are supported, and other Daijob URLs stop the run with an error that names a working feed URL. Search and detail pages are blocked for HTTP clients.
 
 ### Can I run it on a schedule?
 
-Yes. Create a schedule in Apify Console with the input you want, and each run overwrites only that run's dataset. Keep `results_wanted` at 40 to capture the full feed.
+Yes. Create a schedule in Apify Console with the input you want, and each run overwrites only that run's dataset. Leave `results_wanted` empty to capture the full feed.
 
 ## Support
 

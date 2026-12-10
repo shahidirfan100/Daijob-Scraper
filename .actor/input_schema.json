@@ -14,11 +14,8 @@
     "results_wanted": {
       "title": "Maximum number of jobs",
       "type": "integer",
-      "description": "The maximum number of jobs to collect. The feed currently lists up to 40 jobs.",
+      "description": "Optional. Leave empty to collect every job in the feed. The feed currently lists up to 40 jobs.",
       "minimum": 1,
-      "maximum": 40,
-      "default": 20,
-      "prefill": 20,
       "editor": "number"
     },
     "proxyConfiguration": {

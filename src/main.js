@@ -2,7 +2,6 @@ import { Actor, log } from 'apify';
 import { load } from 'cheerio';
 import { Impit } from 'impit';
 
-const DEFAULT_RESULTS_WANTED = 20;
 const DATASET_PUSH_BATCH_SIZE = 10;
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_FEED_URL = 'https://www.daijob.com/en/jobs/feed/0/feed.atom';
@@ -112,6 +111,10 @@ function resolveFeedUrl(startUrl) {
         throw new Error('Only Daijob Atom feed URLs are supported, for example https://www.daijob.com/en/jobs/feed/0/feed.atom');
     }
 
+    if (parsed.search) {
+        throw new Error('The Daijob feed does not support keyword or location filters. Remove the query string, for example https://www.daijob.com/en/jobs/feed/0/feed.atom');
+    }
+
     return parsed.href;
 }
 
@@ -144,6 +147,10 @@ async function requestFeed(url, proxyConfiguration) {
             redirect: 'follow',
         });
         const body = await response.text();
+
+        if (/gokuProps|awsWaf/i.test(body)) {
+            throw new Error('Daijob returned an anti-bot challenge (CAPTCHA). Wait a few minutes and retry.');
+        }
 
         if (response.status >= 400) {
             throw new Error(`HTTP ${response.status}`);
@@ -235,7 +242,11 @@ let exitCode = 0;
 try {
     const input = (await Actor.getInput()) || {};
     const feedUrl = resolveFeedUrl(input.startUrl);
-    const resultsWanted = normalizeNumber(input.results_wanted, DEFAULT_RESULTS_WANTED, { min: 1 });
+    const resultsWanted = input.results_wanted === undefined
+        || input.results_wanted === null
+        || input.results_wanted === ''
+        ? Infinity
+        : normalizeNumber(input.results_wanted, Infinity, { min: 1 });
     const locale = /\/en\//i.test(new URL(feedUrl).pathname) ? 'en' : 'ja';
 
     const hasProxyConfig =
@@ -249,7 +260,7 @@ try {
 
     log.info('Starting Daijob feed extraction', {
         feed_url: feedUrl,
-        results_wanted: resultsWanted,
+        results_wanted: Number.isFinite(resultsWanted) ? resultsWanted : 'all',
     });
 
     const feedXml = await requestFeed(feedUrl, proxyConfiguration);
@@ -263,7 +274,7 @@ try {
 
     log.info('Run finished', {
         saved: records.length,
-        requested: resultsWanted,
+        requested: Number.isFinite(resultsWanted) ? resultsWanted : 'all',
         feed_url: feedUrl,
     });
 } catch (error) {
