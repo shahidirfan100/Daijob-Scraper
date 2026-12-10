@@ -1,14 +1,21 @@
 {
   "name": "daijob-actor",
   "version": "1.0.0",
-  "description": "Lightweight Daijob scraper using Cheerio and impit.",
+  "description": "Daijob job scraper with keyword, location, and detail extraction.",
   "type": "module",
   "scripts": {
-    "start": "node src/main.js"
+    "start": "node src/main.js",
+    "lint": "eslint",
+    "lint:fix": "eslint --fix"
   },
   "dependencies": {
     "apify": "^4.0.0",
     "cheerio": "^1.2.0",
-    "impit": "^0.14.10"
+    "impit": "^0.14.10",
+    "playwright-core": "1.65.1"
+  },
+  "devDependencies": {
+    "@apify/eslint-config": "^2.0.6",
+    "eslint": "^9.39.5"
   }
 }

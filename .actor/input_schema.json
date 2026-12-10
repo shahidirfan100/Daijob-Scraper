@@ -1,29 +1,54 @@
 {
   "title": "Daijob Scraper",
-  "description": "Collect job listings from the Daijob Atom feed: title, company, description, and listing URL.",
+  "description": "Search Daijob jobs by keyword and location, with optional full detail pages.",
   "type": "object",
   "schemaVersion": 1,
   "properties": {
     "startUrl": {
-      "title": "Feed URL",
+      "title": "Start URL",
       "type": "string",
-      "description": "Daijob Atom feed URL. English and Japanese feeds are supported, for example https://www.daijob.com/jobs/feed/0/feed.atom. Defaults to the English feed.",
+      "description": "Optional English Daijob search result or job detail URL. Ignored when a keyword or location is supplied.",
       "editor": "textfield",
-      "prefill": "https://www.daijob.com/en/jobs/feed/0/feed.atom"
+      "prefill": "https://www.daijob.com/en/jobs/search_result",
+      "default": "https://www.daijob.com/en/jobs/search_result"
+    },
+    "keyword": {
+      "title": "Keyword",
+      "type": "string",
+      "description": "Free-word search, for example engineer, marketing, or bilingual sales. Leave empty for the newest jobs.",
+      "editor": "textfield"
+    },
+    "location": {
+      "title": "Location",
+      "type": "string",
+      "description": "Optional Daijob location, for example Tokyo, Osaka, Japan, Singapore, or Europe. Leave empty for all locations.",
+      "editor": "textfield"
     },
     "results_wanted": {
       "title": "Maximum number of jobs",
       "type": "integer",
-      "description": "Optional. Leave empty to collect every job in the feed. The feed currently lists up to 40 jobs.",
-      "minimum": 1,
+      "description": "Maximum jobs to collect. Set 0 to collect every matching job.",
+      "minimum": 0,
+      "default": 40,
       "editor": "number"
+    },
+    "collectDetails": {
+      "title": "Collect job details",
+      "type": "boolean",
+      "description": "Open each job page for salary, language levels, full description, and apply links. Turn off for a faster list with title, company, location, and salary.",
+      "default": true,
+      "editor": "checkbox"
     },
     "proxyConfiguration": {
       "title": "Proxy configuration",
       "type": "object",
-      "description": "Optional. The feed usually works without a proxy.",
+      "description": "A Japanese proxy is required for reliable runs. The default uses Apify Proxy residential in Japan. Replace it with your own Japanese proxy if you prefer.",
       "editor": "proxy",
-      "default": {}
+      "default": {
+        "useApifyProxy": true,
+        "apifyProxyGroups": ["RESIDENTIAL"],
+        "apifyProxyCountry": "JP"
+      }
     }
   },
   "required": [],

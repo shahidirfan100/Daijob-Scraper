@@ -1,11 +1,20 @@
 import { Actor, log } from 'apify';
 import { load } from 'cheerio';
 import { Impit } from 'impit';
+import { chromium } from 'playwright-core';
 
+const DEFAULT_RESULTS_WANTED = 40;
 const DATASET_PUSH_BATCH_SIZE = 10;
 const REQUEST_TIMEOUT_MS = 30_000;
-const DEFAULT_FEED_URL = 'https://www.daijob.com/en/jobs/feed/0/feed.atom';
-const FEED_URL_PATTERN = /\/jobs\/feed\/\d+\/feed\.atom$/i;
+const BROWSER_TIMEOUT_MS = 90_000;
+const DETAIL_CONCURRENCY = 8;
+const DEFAULT_SEARCH_URL = 'https://www.daijob.com/en/jobs/search_result';
+const DEFAULT_BOOTSTRAP_URL = 'https://www.daijob.com/en/jobs/search?in_japan=true&pg=0';
+const SEARCH_URL_PATTERN = /\/jobs\/search_result/i;
+const DETAIL_URL_PATTERN = /\/jobs\/detail\/(\d+)/i;
+const LOCATION_SELECT_URL = 'https://www.daijob.com/en/jobs/location_select';
+
+class WafChallengeError extends Error {}
 
 function normalizeNumber(value, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
     const numeric = Number(value);
@@ -17,6 +26,23 @@ function cleanText(value) {
     if (value === null || value === undefined) return null;
     const text = String(value).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
     return text || null;
+}
+
+function uniqueStrings(values) {
+    const seen = new Set();
+    const out = [];
+
+    for (const value of values || []) {
+        const text = cleanText(value);
+        if (!text) continue;
+
+        const key = text.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(text);
+    }
+
+    return out;
 }
 
 function cleanObject(value) {
@@ -45,6 +71,17 @@ function cleanObject(value) {
     return value;
 }
 
+function normalizeLabel(label) {
+    const text = cleanText(label);
+    if (!text) return null;
+
+    return text
+        .toLowerCase()
+        .replace(/&/g, ' and ')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || null;
+}
+
 function toAbsoluteUrl(baseUrl, href) {
     const value = cleanText(href);
     if (!value) return null;
@@ -54,6 +91,17 @@ function toAbsoluteUrl(baseUrl, href) {
     } catch {
         return null;
     }
+}
+
+function decodeHtmlEntities(value) {
+    if (!value) return '';
+    return String(value)
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/&#x2F;/gi, '/');
 }
 
 function normalizeSectionHtml(html, baseUrl) {
@@ -92,30 +140,42 @@ function normalizeSectionHtml(html, baseUrl) {
     return cleanText(root.html() || null) || null;
 }
 
-function resolveFeedUrl(startUrl) {
-    const provided = cleanText(startUrl);
-    if (!provided) return DEFAULT_FEED_URL;
+function deriveTitleFromPageTitle(pageTitle) {
+    const value = cleanText(pageTitle);
+    if (!value) return null;
 
-    let parsed;
-    try {
-        parsed = new URL(provided);
-    } catch {
-        throw new Error(`Invalid start URL: ${provided}`);
-    }
+    return cleanText(value.split(' : ')[0]) || value;
+}
 
-    if (!/^https?:$/.test(parsed.protocol) || parsed.hostname !== 'www.daijob.com') {
-        throw new Error('Only Daijob Atom feed URLs are supported, for example https://www.daijob.com/en/jobs/feed/0/feed.atom');
-    }
+function joinCleanValues(values, separator = ' / ') {
+    const uniqueValues = uniqueStrings(values);
+    return uniqueValues.length ? uniqueValues.join(separator) : null;
+}
 
-    if (!FEED_URL_PATTERN.test(parsed.pathname)) {
-        throw new Error('Only Daijob Atom feed URLs are supported, for example https://www.daijob.com/en/jobs/feed/0/feed.atom');
-    }
+function withPage(baseUrl, pageNumber) {
+    const url = new URL(baseUrl);
+    url.searchParams.set('page', String(pageNumber));
+    return url.href;
+}
 
-    if (parsed.search) {
-        throw new Error('The Daijob feed does not support keyword or location filters. Remove the query string, for example https://www.daijob.com/en/jobs/feed/0/feed.atom');
-    }
+function isWafChallenge(body) {
+    return /gokuProps|awsWaf|Complete the security check|Human Verification/i.test(body);
+}
 
-    return parsed.href;
+function chromeExecutablePath() {
+    if (process.env.APIFY_DEFAULT_BROWSER_PATH) return process.env.APIFY_DEFAULT_BROWSER_PATH;
+    if (process.env.APIFY_CHROME_EXECUTABLE_PATH) return process.env.APIFY_CHROME_EXECUTABLE_PATH;
+    if (process.platform === 'win32') return 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+    return '/usr/bin/google-chrome';
+}
+
+function parseProxy(proxyUrl) {
+    const url = new URL(proxyUrl);
+    return {
+        server: `${url.protocol}//${url.host}`,
+        ...(url.username ? { username: decodeURIComponent(url.username) } : {}),
+        ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
+    };
 }
 
 function createClient(proxyUrl) {
@@ -126,95 +186,401 @@ function createClient(proxyUrl) {
     });
 }
 
-const directClient = createClient();
-const proxyClients = new Map();
-
-function getClient(proxyUrl) {
-    if (!proxyUrl) return directClient;
-
-    let client = proxyClients.get(proxyUrl);
-    if (!client) {
-        client = createClient(proxyUrl);
-        proxyClients.set(proxyUrl, client);
-    }
-    return client;
+function parseOptions($, selector) {
+    return $(selector).toArray()
+        .map((element) => ({
+            value: cleanText($(element).attr('value')),
+            label: cleanText($(element).text()),
+        }))
+        .filter((option) => option.value && option.value !== '0' && option.label);
 }
 
-async function requestFeed(url, proxyConfiguration) {
-    const requestOnce = async (proxyUrl) => {
-        const response = await getClient(proxyUrl).fetch(url, {
-            timeout: REQUEST_TIMEOUT_MS,
-            redirect: 'follow',
+function matchOption(options, target) {
+    const normalized = target.toLowerCase();
+    return options.find((option) => option.label.toLowerCase() === normalized)
+        || options.find((option) => option.label.toLowerCase().includes(normalized))
+        || null;
+}
+
+let impitClient;
+let wafSession;
+let bootstrapUrl;
+let runProxyUrl;
+let refreshPromise;
+
+async function acquireSession(url, proxyUrl) {
+    const browser = await chromium.launch({
+        executablePath: chromeExecutablePath(),
+        headless: false,
+        args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
+        ...(proxyUrl ? { proxy: parseProxy(proxyUrl) } : {}),
+    });
+
+    try {
+        const context = await browser.newContext({
+            locale: 'en-US',
+            viewport: { width: 1366, height: 900 },
         });
+        const page = await context.newPage();
+        try {
+            await page.goto(url, { waitUntil: 'domcontentloaded', timeout: BROWSER_TIMEOUT_MS });
+        } catch (error) {
+            if (!/ERR_NETWORK_CHANGED|ERR_PROXY_CONNECTION_FAILED|ERR_TUNNEL_CONNECTION_FAILED|Timeout/i.test(error.message)) {
+                throw error;
+            }
+            await sleep(2000);
+            await page.goto(url, { waitUntil: 'domcontentloaded', timeout: BROWSER_TIMEOUT_MS });
+        }
+
+        try {
+            await page.waitForFunction(
+                () => !!document.querySelector('article.job-card, .job-detail, .search-sidebar, .no-result'),
+                null,
+                { timeout: 60_000 },
+            );
+        } catch {
+            // Fall through to the explicit challenge check below.
+        }
+
+        const html = await page.content();
+        if (isWafChallenge(html)) {
+            throw new Error('Daijob showed its human-verification page and it did not clear.');
+        }
+
+        const cookies = await context.cookies();
+        if (!cookies.some((cookie) => cookie.name === 'aws-waf-token')) {
+            throw new Error('Daijob did not issue an AWS WAF token to the browser.');
+        }
+
+        return {
+            cookieHeader: cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; '),
+            html,
+        };
+    } finally {
+        await browser.close();
+    }
+}
+
+async function refreshSession() {
+    if (!refreshPromise) {
+        refreshPromise = acquireSession(bootstrapUrl, runProxyUrl)
+            .then((session) => {
+                wafSession = session;
+                log.info('Refreshed Daijob anti-bot session');
+            })
+            .finally(() => {
+                refreshPromise = null;
+            });
+    }
+    await refreshPromise;
+}
+
+function retryDelay(response, attempt) {
+    const header = response.headers.get('retry-after');
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds > 0) {
+        return Math.min(seconds * 1000, 10_000);
+    }
+    return Math.min(1000 * attempt, 5000) + Math.floor(Math.random() * 250);
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => {
+        setTimeout(resolve, ms);
+    });
+}
+
+async function requestBody(url) {
+    let wafRefreshed = false;
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+        let response;
+        try {
+            response = await impitClient.fetch(url, {
+                headers: { cookie: wafSession.cookieHeader },
+                timeout: REQUEST_TIMEOUT_MS,
+                redirect: 'follow',
+            });
+        } catch (error) {
+            if (attempt === 3) throw error;
+            await sleep(500 * attempt + Math.floor(Math.random() * 250));
+            continue;
+        }
+
         const body = await response.text();
 
-        if (/gokuProps|awsWaf/i.test(body)) {
-            throw new Error('Daijob returned an anti-bot challenge (CAPTCHA). Wait a few minutes and retry.');
+        if (isWafChallenge(body)) {
+            if (wafRefreshed) throw new WafChallengeError('Daijob returned its human-verification page again.');
+            await refreshSession();
+            wafRefreshed = true;
+            continue;
+        }
+
+        if (response.status === 429 || response.status >= 500) {
+            if (attempt === 3) {
+                throw new Error(`HTTP ${response.status} for ${url}`);
+            }
+            await sleep(retryDelay(response, attempt));
+            continue;
         }
 
         if (response.status >= 400) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-
-        if (!/^\s*<\?xml|<feed[\s>]/i.test(body)) {
-            throw new Error('Unexpected non-feed response');
+            throw new Error(`HTTP ${response.status} for ${url}`);
         }
 
         return body;
-    };
-
-    // Preserve the previous client's single retry before the actor's own proxy fallback.
-    const requestWithRetry = async (proxyUrl) => {
-        try {
-            return await requestOnce(proxyUrl);
-        } catch {
-            return requestOnce(proxyUrl);
-        }
-    };
-
-    try {
-        return await requestWithRetry();
-    } catch (error) {
-        if (!proxyConfiguration) throw error;
-        const proxyUrl = await proxyConfiguration.newUrl();
-        return requestWithRetry(proxyUrl);
     }
+
+    throw new Error(`Request failed for ${url}`);
 }
 
-function parseFeedEntries(feedXml, feedUrl, locale) {
-    const $ = load(feedXml, { xmlMode: true });
-    const records = [];
-    const seen = new Set();
+async function requestHtml(url) {
+    const body = await requestBody(url);
 
-    $('entry').each((_, entry) => {
-        const $entry = $(entry);
-        const entryUrl = cleanText($entry.find('link').first().attr('href'));
-        const jobId = entryUrl?.match(/\/jobs\/detail\/(\d+)/i)?.[1] || null;
-        if (!entryUrl || !jobId || seen.has(jobId)) return;
-        seen.add(jobId);
+    if (!/<html|<article|<body/i.test(body)) {
+        throw new Error('Unexpected non-HTML response');
+    }
 
-        const rawTitle = cleanText($entry.find('title').first().text());
-        const separatorIndex = rawTitle ? rawTitle.indexOf(' - ') : -1;
-        const company = separatorIndex > 0 ? cleanText(rawTitle.slice(0, separatorIndex)) : null;
-        const title = separatorIndex > 0 ? cleanText(rawTitle.slice(separatorIndex + 3)) : rawTitle;
+    return body;
+}
 
-        records.push(cleanObject({
-            job_id: jobId,
-            atom_id: cleanText($entry.find('id').first().text()),
-            source: 'atom-feed',
-            locale,
-            url: entryUrl,
-            feed_url: feedUrl,
-            title,
-            company,
-            feed_title_raw: rawTitle,
-            updated_at: cleanText($entry.find('updated').first().text()),
-            description_text: cleanText($entry.find('summary').text()),
-            description_html: normalizeSectionHtml($entry.find('summary').html(), entryUrl),
-        }));
+async function resolveLocation(name, baseHtml) {
+    const target = cleanText(name);
+    if (!target) return null;
+
+    const $ = load(baseHtml);
+    const areas = parseOptions($, 'select[name="aa"] option');
+    const countries = parseOptions($, 'select[name="la"] option');
+    const prefectures = parseOptions($, 'select[name="ac"] option');
+
+    const area = matchOption(areas, target);
+    if (area) return [area.value];
+
+    const prefecture = matchOption(prefectures, target);
+    if (prefecture) return ['230', '102', prefecture.value];
+
+    const country = matchOption(countries, target);
+    if (country) return ['230', country.value];
+
+    for (const areaOption of areas) {
+        if (areaOption.value === '230') continue;
+
+        const html = await requestBody(
+            `${LOCATION_SELECT_URL}?select_obj=1&language_code=en&parent_id=${areaOption.value}`,
+        );
+        const match = matchOption(parseOptions(load(html), 'option'), target);
+        if (match) return [areaOption.value, match.value];
+    }
+
+    throw new Error(`Location "${target}" was not found in Daijob's location list. Use a name such as Tokyo, Japan, Singapore, or Europe.`);
+}
+
+function resolveStartPoint(startUrl) {
+    const provided = cleanText(startUrl);
+    if (!provided) {
+        return { type: 'search', url: DEFAULT_SEARCH_URL, filtered: true };
+    }
+
+    let parsed;
+    try {
+        parsed = new URL(provided);
+    } catch {
+        throw new Error(`Invalid startUrl: ${provided}`);
+    }
+
+    if (parsed.hostname !== 'www.daijob.com' || !/^\/en\//.test(parsed.pathname)) {
+        throw new Error('startUrl must be an English Daijob URL under https://www.daijob.com/en/.');
+    }
+
+    if (DETAIL_URL_PATTERN.test(parsed.pathname)) {
+        return { type: 'detail', url: parsed.href };
+    }
+
+    if (SEARCH_URL_PATTERN.test(parsed.pathname)) {
+        return { type: 'search', url: parsed.href, filtered: false };
+    }
+
+    throw new Error('startUrl must be a Daijob search result page (/en/jobs/search_result) or a job detail page (/en/jobs/detail/<id>).');
+}
+
+function buildSearchUrl(baseUrl, keyword, locationIds) {
+    const url = new URL(baseUrl);
+    const searchKeyword = cleanText(keyword);
+    if (searchKeyword) url.searchParams.set('keywords', searchKeyword);
+    for (const id of locationIds || []) {
+        url.searchParams.append('working_a_locations[]', id);
+    }
+    return url.href;
+}
+
+function extractPaginationInfo(searchHtml) {
+    const decoded = decodeHtmlEntities(searchHtml || '');
+    const pageMatches = [...decoded.matchAll(/[?&]page=(\d+)/gi)]
+        .map((match) => Number(match[1]))
+        .filter((pageNumber) => Number.isFinite(pageNumber) && pageNumber > 0);
+
+    return {
+        maxPage: pageMatches.length ? Math.max(...pageMatches) : 1,
+    };
+}
+
+function parseCard($, $card, target) {
+    const meta = {};
+
+    $card.find('dl dt').each((_, element) => {
+        const label = normalizeLabel($(element).text());
+        if (!label) return;
+        meta[label] = cleanText($(element).next('dd').text());
     });
 
-    return records;
+    return cleanObject({
+        job_id: target.job_id,
+        source: 'search-card',
+        locale: 'en',
+        url: target.url,
+        search_url: target.search_url,
+        title: target.preview_title,
+        company: cleanText($card.find('.job-card__header-info a').first().text()),
+        location: meta.location,
+        salary: meta.salary,
+        japanese_level: meta.japanese_level,
+        description_text: meta.job_description,
+    });
+}
+
+function extractDetailTargets(searchHtml, searchUrl) {
+    const $ = load(searchHtml);
+    const targets = new Map();
+
+    $('article.job-card').each((_, element) => {
+        const $card = $(element);
+        const link = $card.find('h2.job-card__title a').first();
+        const absoluteUrl = toAbsoluteUrl(searchUrl, link.attr('href'));
+        const jobId = absoluteUrl?.match(DETAIL_URL_PATTERN)?.[1] || null;
+        if (!absoluteUrl || !jobId || targets.has(jobId)) return;
+
+        const target = {
+            job_id: jobId,
+            url: absoluteUrl,
+            search_url: searchUrl,
+            preview_title: cleanText(link.text()),
+        };
+        target.card = parseCard($, $card, target);
+        targets.set(jobId, target);
+    });
+
+    return [...targets.values()];
+}
+
+function getSectionMap($, detailUrl) {
+    const sections = {};
+
+    $('.job-section').each((_, element) => {
+        const label = normalizeLabel($(element).find('.job-section__label').first().text());
+        if (!label) return;
+
+        const body = $(element).find('.job-section__body').first();
+        const links = uniqueStrings(body.find('a').map((__, link) => $(link).text()).get());
+        const urls = uniqueStrings(body.find('a').map((__, link) => toAbsoluteUrl(detailUrl, $(link).attr('href'))).get());
+
+        sections[label] = cleanObject({
+            text: cleanText(body.text()),
+            html: normalizeSectionHtml(body.html(), detailUrl),
+            links,
+            urls,
+        });
+    });
+
+    return sections;
+}
+
+function getMetaMap($, detailUrl) {
+    const meta = {};
+
+    $('.job-detail__meta-row').each((_, element) => {
+        const label = normalizeLabel($(element).find('dt').first().text());
+        if (!label) return;
+
+        const valueNode = $(element).find('dd').first();
+        const links = uniqueStrings(valueNode.find('a').map((__, link) => $(link).text()).get());
+        const urls = uniqueStrings(valueNode.find('a').map((__, link) => toAbsoluteUrl(detailUrl, $(link).attr('href'))).get());
+
+        meta[label] = cleanObject({
+            text: cleanText(valueNode.text()),
+            links,
+            urls,
+        });
+    });
+
+    return meta;
+}
+
+function getSectionTexts(sections) {
+    const texts = {};
+
+    for (const [label, value] of Object.entries(sections)) {
+        const text = cleanText(value?.text);
+        if (text) texts[label] = text;
+    }
+
+    return texts;
+}
+
+function parseDetailPage(detailHtml, target) {
+    const $ = load(detailHtml);
+    const detailUrl = target.url;
+    const canonicalUrl = toAbsoluteUrl(detailUrl, $('link[rel="canonical"]').attr('href')) || detailUrl;
+    const jobId = canonicalUrl.match(DETAIL_URL_PATTERN)?.[1] || target.job_id || null;
+    const pageTitle = cleanText($('title').text());
+    const rawHeading = cleanText($('.job-detail__ttl').first().text())
+        || cleanText($('h1').first().text());
+    const title = rawHeading && !/^job details$/i.test(rawHeading)
+        ? rawHeading
+        : deriveTitleFromPageTitle(pageTitle)
+            || target.preview_title
+            || rawHeading
+            || pageTitle;
+
+    const meta = getMetaMap($, canonicalUrl);
+    const sections = getSectionMap($, canonicalUrl);
+    const sectionTexts = getSectionTexts(sections);
+    const locationParts = meta.location?.links || [];
+    const jobTypes = meta.job_type?.links || [];
+    const industries = meta.industry?.links || (meta.industry?.text ? [meta.industry.text] : []);
+
+    const applyUrl = toAbsoluteUrl(canonicalUrl, $('.job-detail__action-btn[title="Apply"]').attr('href'))
+        || toAbsoluteUrl(canonicalUrl, $('a[href*="gotoapply"]').attr('href'));
+    const likeUrl = toAbsoluteUrl(canonicalUrl, $('a[href*="gotofolder"]').attr('href'));
+
+    return cleanObject({
+        job_id: jobId,
+        source: 'search-detail-html',
+        locale: /\/en\//i.test(canonicalUrl) ? 'en' : 'ja',
+        url: canonicalUrl,
+        search_url: target.search_url,
+        title,
+        company: meta.company_name?.text,
+        job_types: jobTypes,
+        industry: joinCleanValues(industries, ' | ') || meta.industry?.text,
+        location_path: locationParts,
+        location: joinCleanValues(locationParts) || meta.location?.text,
+        description_text: sectionTexts.job_description,
+        description_html: sections.job_description?.html,
+        company_info: sectionTexts.company_info,
+        working_hours: sectionTexts.working_hours,
+        job_requirements: sectionTexts.job_requirements,
+        english_level: sectionTexts.english_level,
+        japanese_level: sectionTexts.japanese_level,
+        chinese_level: sectionTexts.chinese_level,
+        salary: sectionTexts.salary,
+        other_salary_description: sectionTexts.other_salary_description,
+        holidays: sectionTexts.holidays,
+        job_contract_period: sectionTexts.job_contract_period,
+        nearest_station: sectionTexts.nearest_station,
+        apply_url: applyUrl,
+        like_url: likeUrl,
+        detail_page_title: pageTitle,
+    });
 }
 
 async function pushRecordsInBatches(records) {
@@ -235,19 +601,91 @@ async function pushRecordsInBatches(records) {
     }
 }
 
+async function mapWithConcurrency(items, concurrency, mapper) {
+    const results = new Array(items.length);
+    let nextIndex = 0;
+
+    const worker = async () => {
+        while (true) {
+            const currentIndex = nextIndex;
+            nextIndex += 1;
+
+            if (currentIndex >= items.length) return;
+            results[currentIndex] = await mapper(items[currentIndex], currentIndex);
+        }
+    };
+
+    await Promise.all(
+        Array.from({ length: Math.min(concurrency, items.length) }, () => worker()),
+    );
+
+    return results.filter(Boolean);
+}
+
+async function collectSearchTargets(searchUrl, resultsWanted) {
+    const targets = [];
+    const seen = new Set();
+    const initialUrl = new URL(searchUrl);
+    const firstPage = normalizeNumber(initialUrl.searchParams.get('page'), 1, { min: 1, max: 9999 });
+    let maxPage = firstPage;
+    let page = firstPage;
+
+    while (page <= maxPage) {
+        const pageUrl = withPage(searchUrl, page);
+        const html = await requestHtml(pageUrl);
+        const discovered = extractPaginationInfo(html);
+        maxPage = Math.max(maxPage, discovered.maxPage);
+
+        const pageTargets = extractDetailTargets(html, pageUrl);
+        let added = 0;
+
+        for (const target of pageTargets) {
+            if (seen.has(target.job_id)) continue;
+            seen.add(target.job_id);
+            targets.push(target);
+            added += 1;
+            if (resultsWanted !== Infinity && targets.length >= resultsWanted) break;
+        }
+
+        log.info('Search page', {
+            page,
+            found: pageTargets.length,
+            added,
+            total: targets.length,
+        });
+
+        if (resultsWanted !== Infinity && targets.length >= resultsWanted) break;
+        if (!added || page >= maxPage) break;
+        page += 1;
+    }
+
+    return targets;
+}
+
 await Actor.init();
 
 let exitCode = 0;
 
 try {
     const input = (await Actor.getInput()) || {};
-    const feedUrl = resolveFeedUrl(input.startUrl);
+    const keyword = cleanText(input.keyword);
+    const location = cleanText(input.location);
+    const hasFilters = !!(keyword || location);
+    const providedUrl = cleanText(input.startUrl);
+    const usesDefaultUrl = !providedUrl || providedUrl === DEFAULT_SEARCH_URL;
+
+    if (hasFilters && !usesDefaultUrl) {
+        throw new Error('Use either startUrl or keyword/location, not both.');
+    }
+
+    const startPoint = resolveStartPoint(hasFilters ? null : providedUrl);
     const resultsWanted = input.results_wanted === undefined
         || input.results_wanted === null
         || input.results_wanted === ''
-        ? Infinity
-        : normalizeNumber(input.results_wanted, Infinity, { min: 1 });
-    const locale = /\/en\//i.test(new URL(feedUrl).pathname) ? 'en' : 'ja';
+        ? DEFAULT_RESULTS_WANTED
+        : normalizeNumber(input.results_wanted, DEFAULT_RESULTS_WANTED, { min: 0 });
+    const resultsLimit = resultsWanted === 0 ? Infinity : resultsWanted;
+    const collectDetails = input.collectDetails !== false;
 
     const hasProxyConfig =
         !!input.proxyConfiguration
@@ -257,26 +695,101 @@ try {
     const proxyConfiguration = hasProxyConfig
         ? await Actor.createProxyConfiguration(input.proxyConfiguration)
         : undefined;
+    const proxyUrl = proxyConfiguration ? await proxyConfiguration.newUrl() : undefined;
 
-    log.info('Starting Daijob feed extraction', {
-        feed_url: feedUrl,
-        results_wanted: Number.isFinite(resultsWanted) ? resultsWanted : 'all',
+    impitClient = createClient(proxyUrl);
+    runProxyUrl = proxyUrl;
+    bootstrapUrl = startPoint.filtered ? DEFAULT_BOOTSTRAP_URL : startPoint.url;
+
+    log.info('Starting Daijob extraction', {
+        mode: startPoint.type,
+        start_url: startPoint.url,
+        keyword: hasFilters ? keyword : null,
+        location: hasFilters ? location : null,
+        results_wanted: resultsWanted === 0 ? 'all' : resultsWanted,
+        collect_details: collectDetails,
     });
 
-    const feedXml = await requestFeed(feedUrl, proxyConfiguration);
-    const records = parseFeedEntries(feedXml, feedUrl, locale).slice(0, resultsWanted);
+    wafSession = await acquireSession(bootstrapUrl, proxyUrl);
 
-    if (!records.length) {
-        throw new Error('The feed returned no jobs. Use a feed URL that contains entries, such as https://www.daijob.com/en/jobs/feed/0/feed.atom.');
+    if (startPoint.type === 'detail') {
+        const jobId = startPoint.url.match(DETAIL_URL_PATTERN)?.[1] || null;
+        const target = {
+            job_id: jobId,
+            url: startPoint.url,
+            search_url: null,
+            preview_title: null,
+        };
+        const html = await requestHtml(startPoint.url);
+        const record = parseDetailPage(html, target);
+        await pushRecordsInBatches([record]);
+
+        log.info('Run finished', { saved: 1, requested: 1, mode: 'detail' });
+    } else {
+        let searchUrl = startPoint.url;
+
+        if (startPoint.filtered) {
+            const locationIds = location
+                ? await resolveLocation(location, wafSession.html)
+                : null;
+            searchUrl = buildSearchUrl(startPoint.url, keyword, locationIds);
+        }
+
+        const targets = await collectSearchTargets(searchUrl, resultsLimit);
+        if (!targets.length) {
+            throw new Error('No jobs matched the search. Try a different keyword or location.');
+        }
+
+        log.info('Discovered jobs', { total: targets.length, search_url: searchUrl });
+
+        const stats = { failedDetails: 0 };
+        let saved = 0;
+        const totalBatches = Math.ceil(targets.length / DATASET_PUSH_BATCH_SIZE);
+
+        for (let index = 0; index < targets.length; index += DATASET_PUSH_BATCH_SIZE) {
+            const chunk = targets.slice(index, index + DATASET_PUSH_BATCH_SIZE);
+            const records = await mapWithConcurrency(chunk, DETAIL_CONCURRENCY, async (target) => {
+                if (!collectDetails) return target.card;
+
+                try {
+                    const html = await requestHtml(target.url);
+                    return parseDetailPage(html, target);
+                } catch (error) {
+                    stats.failedDetails += 1;
+                    log.warning(`Falling back to search card: ${target.url}`, {
+                        job_id: target.job_id,
+                        error: error.message,
+                    });
+                    return target.card;
+                }
+            });
+
+            const batch = records.filter(Boolean);
+            if (!batch.length) continue;
+
+            await Actor.pushData(batch);
+            saved += batch.length;
+
+            log.info('Saved batch', {
+                batch: Math.floor(index / DATASET_PUSH_BATCH_SIZE) + 1,
+                total_batches: totalBatches,
+                batch_size: batch.length,
+                saved_total: saved,
+            });
+        }
+
+        if (!saved) {
+            throw new Error('All discovered job pages failed to extract.');
+        }
+
+        log.info('Run finished', {
+            saved,
+            requested: resultsWanted === 0 ? 'all' : resultsWanted,
+            discovered: targets.length,
+            failed_details: stats.failedDetails,
+            mode: 'search',
+        });
     }
-
-    await pushRecordsInBatches(records);
-
-    log.info('Run finished', {
-        saved: records.length,
-        requested: Number.isFinite(resultsWanted) ? resultsWanted : 'all',
-        feed_url: feedUrl,
-    });
 } catch (error) {
     log.exception(error, 'Daijob run failed');
     exitCode = 1;

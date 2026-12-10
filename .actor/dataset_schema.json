@@ -8,8 +8,9 @@
         "fields": [
           "title",
           "company",
-          "locale",
-          "updated_at",
+          "location",
+          "salary",
+          "japanese_level",
           "url"
         ]
       },
@@ -24,12 +25,16 @@
             "label": "Company",
             "format": "text"
           },
-          "locale": {
-            "label": "Locale",
+          "location": {
+            "label": "Location",
             "format": "text"
           },
-          "updated_at": {
-            "label": "Updated",
+          "salary": {
+            "label": "Salary",
+            "format": "text"
+          },
+          "japanese_level": {
+            "label": "Japanese Level",
             "format": "text"
           },
           "url": {
