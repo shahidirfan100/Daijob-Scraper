@@ -1,16 +1,14 @@
 {
   "name": "daijob-actor",
   "version": "1.0.0",
-  "description": "Lightweight Daijob scraper using Cheerio (Crawlee + gotScraping).",
+  "description": "Lightweight Daijob scraper using Cheerio and impit.",
   "type": "module",
   "scripts": {
     "start": "node src/main.js"
   },
   "dependencies": {
-    "apify": "^3.6.0",
-    "crawlee": "^3.16.0",
+    "apify": "^4.0.0",
     "cheerio": "^1.2.0",
-    "got-scraping": "^4.2.1",
-    "header-generator": "^2.1.80"
+    "impit": "^0.14.10"
   }
 }

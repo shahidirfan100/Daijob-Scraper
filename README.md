@@ -1,268 +1,158 @@
-# Daijob Jobs Scraper
+Collect current Daijob jobs from the public Atom feed and save one dataset item per listing with the title, company, description, listing URL, and update time. Recruiters, job seekers, and market researchers use it to build spreadsheets and dashboards without opening each posting on the [Daijob job board](https://www.daijob.com/) by hand.
 
-Extract detailed job listings from Daijob.com for research, monitoring, and analysis. Collect rich job records including company details, role categories, location data, language requirements, salary information, working conditions, and application links in a structured dataset.
+## What does Daijob Scraper do?
 
----
+It downloads the Daijob jobs feed, parses each entry, and stores the result in the Apify dataset. You choose how many jobs to keep with `results_wanted`, and the Actor saves between 1 and 40 listings from the selected feed. Each record answers four questions: who is hiring, what the role is, what the job involves, and where to read the original posting.
 
-## Features
+## Why use Daijob Scraper?
 
-- **Detailed job records** — Collect enriched Daijob listings with role, company, salary, language, and contract information.
-- **Search and detail coverage** — Start from a Daijob search page, a detail page, or the default Daijob jobs feed URL and receive detailed job output.
-- **Deduplicated dataset** — Prevent repeated jobs and return clean records without empty-value noise.
-- **Location and category breakdowns** — Capture job type, industry, and multi-level location paths for better filtering and reporting.
-- **Flexible collection size** — Control result volume with `results_wanted` and page depth with `max_pages`.
-- **Ready for automation** — Export structured job data for dashboards, spreadsheets, alerts, and downstream workflows.
+Manual collection means clicking through dozens of listings and copying text into a sheet. This Actor does that pass once per run and returns a table you can filter, sort, or export.
 
----
+- The English feed (`/en/jobs/feed/0/feed.atom`) and the Japanese feed (`/jobs/feed/0/feed.atom`) both work, so you can collect bilingual listings or the Japanese-only set.
+- Records keep a stable `job_id` taken from the listing URL, which makes repeat runs easy to compare and deduplicate.
+- `company` and `title` are split from the feed title, so you can group by employer without cleaning the text yourself.
+- Job descriptions arrive twice: readable plain text in `description_text` and lightly cleaned markup in `description_html`.
+- `results_wanted` sets an exact cap per run, from a single listing to the whole feed.
+- No login, API key, or browser is required, and a run finishes in seconds.
 
-## Use Cases
+## How do you run Daijob Scraper?
 
-### Recruitment Research
-Track active multilingual and international job openings on Daijob. Build talent-market snapshots by role, company, location, and language expectations.
+1. Open the Actor in Apify Console and keep the default input, or paste a Daijob feed URL into `Feed URL`.
+2. Set `Maximum number of jobs` if you do not want all 20 default listings.
+3. Click Start. When the run finishes, open the Dataset tab to see one row per job.
 
-### Market Intelligence
-Monitor hiring demand across industries and regions in Japan. Compare salary visibility, hiring themes, and employer activity over time.
+The smallest valid input:
 
-### Job Board Analysis
-Create datasets for category analysis, location clustering, and opportunity tracking. Review how positions are distributed across job types and industries.
+```json
+{
+  "results_wanted": 5
+}
+```
 
-### Lead Generation
-Identify companies actively hiring for bilingual, technical, and international-facing roles. Use application links and company details to support outreach workflows.
+That input uses the English feed. The default `startUrl` is `https://www.daijob.com/en/jobs/feed/0/feed.atom`, and leaving it out gives the same result.
 
-### Career Opportunity Monitoring
-Follow new openings that match specific search URLs or saved result pages. Collect structured detail fields for reporting or personal job tracking.
+## What data does it return?
 
----
-
-## Input Parameters
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `startUrl` | String | No | `https://www.daijob.com/en/jobs/feed/0/feed.atom` | Optional Daijob URL. Search-result URLs, detail URLs, and the default feed URL are all accepted. |
-| `collectDetails` | Boolean | No | `false` | Compatibility field retained in the input. Detailed job records are included in output. |
-| `results_wanted` | Integer | No | `20` | Maximum number of jobs to collect. |
-| `max_pages` | Integer | No | `1` | Maximum number of Daijob result pages to scan for job links. |
-| `proxyConfiguration` | Object | No | `{}` | Optional proxy settings for more stable collection. |
-
----
-
-## Output Data
-
-Each dataset item can include the following fields:
+One dataset item is one job listing. The field names come from the feed, so they describe the feed entry rather than the full detail page.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `job_id` | String | Daijob job identifier from the detail page URL. |
-| `source` | String | Source marker for the collected job record. |
-| `locale` | String | Page locale, such as `en`. |
-| `url` | String | Canonical Daijob detail page URL. |
-| `search_url` | String | Search-result page where the job was discovered. |
-| `title` | String | Job title. |
-| `company` | String | Company name. |
-| `job_types` | Array | One or more Daijob role categories. |
-| `industry` | String or Array | Industry classification shown on the job page. |
-| `location_path` | Array | Hierarchical location path such as region, country, prefecture, and city. |
-| `location` | String | Human-readable location path. |
-| `description_text` | String | Plain-text job description. |
-| `description_html` | String | Clean HTML version of the job description. |
-| `company_info` | String | Clean company information text. |
-| `working_hours` | String | Working-hours summary when available. |
-| `job_requirements` | String | Requirements and qualification summary. |
-| `english_level` | String | English proficiency level. |
-| `japanese_level` | String | Japanese proficiency level. |
-| `chinese_level` | String | Chinese proficiency level when available. |
-| `salary` | String | Salary summary from the listing. |
-| `other_salary_description` | String | Additional salary and benefits details. |
-| `holidays` | String | Holiday and leave information. |
-| `job_contract_period` | String | Contract or employment period details. |
-| `nearest_station` | String | Commute and nearest-station information. |
-| `apply_url` | String | Direct Daijob apply link. |
-| `like_url` | String | Daijob save or like link. |
-| `detail_page_title` | String | Full detail-page title text. |
+| `job_id` | String | Daijob job identifier from the listing URL, for example `1571730`. |
+| `atom_id` | String | Atom entry ID, useful as a second stable key. |
+| `source` | String | Always `atom-feed`. |
+| `locale` | String | `en` for the English feed, `ja` for the Japanese feed. |
+| `url` | String | Listing URL on Daijob. |
+| `feed_url` | String | Feed the record came from. |
+| `title` | String | Job title, with the company prefix removed when the feed provides one. |
+| `company` | String | Employer name. Missing when the feed title has no ` - ` separator. |
+| `feed_title_raw` | String | Full feed title before the company and title split. |
+| `updated_at` | String | Feed timestamp of the last listing update, in ISO 8601 format. |
+| `description_text` | String | Job description as plain text. |
+| `description_html` | String | Description with paragraphs, line breaks, bold, and links kept. |
 
----
+Fields are omitted when the feed leaves them empty, so not every record has every key. Salary, location, industry, and language-level fields are not part of the feed and are not collected.
 
-## Usage Examples
+## What inputs does it accept?
 
-### Basic Collection
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `startUrl` | String | `https://www.daijob.com/en/jobs/feed/0/feed.atom` | Daijob Atom feed URL. Only `www.daijob.com` feed URLs are accepted. |
+| `results_wanted` | Integer | `20` | Jobs to keep, 1 to 40. The feed currently publishes 40 entries. |
+| `proxyConfiguration` | Object | `{}` | Optional Apify Proxy settings. The feed usually runs without a proxy. |
+
+The Actor does not accept search result pages, detail page URLs, keyword filters, or location filters. Daijob blocks scripted access to those pages, so a run that needs them has to use a browser-based tool. A search or detail URL is rejected with a clear error instead of returning an empty dataset.
+
+## Example runs
+
+Collect the newest 10 English listings:
 
 ```json
 {
-  "results_wanted": 20
+  "startUrl": "https://www.daijob.com/en/jobs/feed/0/feed.atom",
+  "results_wanted": 10
 }
 ```
 
-### Search URL Collection
+Collect Japanese listings for local roles:
 
 ```json
 {
-  "startUrl": "https://www.daijob.com/en/jobs/search_result?job_post_language=1&page=1",
-  "results_wanted": 50,
-  "max_pages": 3
+  "startUrl": "https://www.daijob.com/jobs/feed/0/feed.atom",
+  "results_wanted": 40
 }
 ```
 
-### Single Detail Page
+Collect a single listing for a quick check:
 
 ```json
 {
-  "startUrl": "https://www.daijob.com/en/jobs/detail/1514345"
+  "results_wanted": 1
 }
 ```
 
-### Higher-Volume Collection With Proxy
+## Sample output
+
+One record from a real run, with the two description fields shortened:
 
 ```json
 {
-  "startUrl": "https://www.daijob.com/en/jobs/search_result?job_post_language=1",
-  "results_wanted": 100,
-  "max_pages": 20,
-  "proxyConfiguration": {
-    "useApifyProxy": true,
-    "apifyProxyGroups": ["RESIDENTIAL"]
-  }
-}
-```
-
----
-
-## Sample Output
-
-```json
-{
-  "job_id": "1514711",
-  "source": "search-detail-html",
+  "job_id": "1571730",
+  "atom_id": "tag:www.daijob.com,2026-12-09:job/1571730",
+  "source": "atom-feed",
   "locale": "en",
-  "url": "https://www.daijob.com/en/jobs/detail/1514711",
-  "search_url": "https://www.daijob.com/en/jobs/search_result?job_post_language=1&page=5",
-  "title": "[No experience necessary] Data center operations staff (night shift) | Access control and receiving of goods | Work location: Toyosu",
-  "company": "PTS Japan Co., Ltd./PTS Japan K.K",
-  "job_types": [
-    "IT (Other) - Other",
-    "Administrative - Other"
-  ],
-  "industry": "Consulting - Other",
-  "location_path": [
-    "Asia",
-    "Japan",
-    "Tokyo"
-  ],
-  "location": "Asia / Japan / Tokyo",
-  "description_text": "You will be responsible for nighttime operational support at a data center that operates 24 hours a day, 365 days a year...",
-  "description_html": "<p>You will be responsible for nighttime operational support at a data center...</p>",
-  "company_info": "PTS Japan is a project management consulting company...",
-  "working_hours": "Night Shift (12-hour shift) Example: 8:00 PM - 8:00 AM (with breaks)...",
-  "job_requirements": "Basic PC skills, ability to work night shifts, and an interest in IT infrastructure...",
-  "english_level": "Daily Conversation Level (TOEIC 475-730)",
-  "japanese_level": "Fluent(JLPT Level 1 or N1)",
-  "salary": "JPY - Japanese Yen JPY 3500K - JPY 4500K",
-  "other_salary_description": "Fully equipped with social insurance Full transportation allowance contract employee",
-  "holidays": "Approximately 14-16 days of work per month (shift work) Paid leave Bereavement leave",
-  "job_contract_period": "contract employee",
-  "nearest_station": "Data center in the Toyosu area, Koto Ward, Tokyo...",
-  "apply_url": "https://www.daijob.com/en/member/gotoapply/1514711"
+  "url": "https://www.daijob.com/en/jobs/detail/1571730",
+  "feed_url": "https://www.daijob.com/en/jobs/feed/0/feed.atom",
+  "title": "[Urgent Recruitment] AI Product Tester / Contract Employee / Multiple Positions Available",
+  "company": "HCL JAPAN LTD./株式会社エイチシーエル・ジャパン",
+  "feed_title_raw": "HCL JAPAN LTD./株式会社エイチシーエル・ジャパン - [Urgent Recruitment] AI Product Tester / Contract Employee / Multiple Positions Available",
+  "updated_at": "2026-12-09T09:41:43+09:00",
+  "description_text": "We are seeking an AI Product Tester/AI Evaluator to evaluate the Japanese language quality of our AI products. ...",
+  "description_html": "We are seeking an AI Product Tester/AI Evaluator to evaluate the Japanese language quality of our AI products.<br> <br> ..."
 }
 ```
 
----
+## What affects the results?
 
-## Tips for Best Results
+- Feed size: the Atom feed carries 40 entries, so 40 is the practical maximum even if `results_wanted` is higher.
+- Feed freshness: `updated_at` shows when Daijob last changed a listing. Rerunning the Actor later returns the current feed, not a historical archive.
+- Deduplication: entries with the same `job_id` are saved once per run.
+- Title parsing: the Actor splits the feed title at the first ` - `. When no separator exists, the whole string goes to `title` and `company` is omitted.
+- Empty pages: feed page numbers other than `0` are empty, and the Actor fails with a message instead of saving zero records.
 
-### Use Relevant Daijob URLs
+## How do you export or connect the data?
 
-- Start with working Daijob search-result URLs for focused collection.
-- Use a specific detail page when you only need one job record.
-- Keep the default URL for broad multilingual job discovery.
+Download a run from the Dataset tab as JSON, CSV, Excel, XML, or HTML. To pull results from code or another system, use the [Apify dataset API](https://docs.apify.com/api/v2/dataset-items-get) with your run's dataset ID. For scheduled collection, set up an [Apify schedule](https://docs.apify.com/platform/schedules) and connect the dataset to Google Sheets, Airtable, or a webhook through [Apify integrations](https://docs.apify.com/platform/integrations).
 
-### Balance Depth and Speed
+## Frequently asked questions
 
-- Start with `results_wanted: 20` for quick verification.
-- Increase `max_pages` when you want broader coverage from a search page.
-- Match `results_wanted` to your real reporting need instead of collecting unnecessary volume.
+### Does it scrape full job detail pages?
 
-### Improve Stability
+No. It reads the feed, so records contain the fields Daijob publishes there. The detail page has extra salary, location, and language fields, but the site blocks scripted access to those pages, so the Actor does not claim them.
 
-- Use residential proxies for larger collection runs.
-- Retry with a smaller page range if you only need a narrow sample.
-- Keep a stable search URL when comparing results over time.
+### Why are salary and location missing?
 
-### Work With Structured Fields
+Those fields live on the detail page, not in the feed. The feed description sometimes mentions pay or place in the text, but the Actor does not guess values or invent fields.
 
-- Use `job_types`, `industry`, and `location_path` for grouping and filtering.
-- Use `description_text` for analysis and `description_html` when you need formatted description content.
-- Use the remaining top-level fields directly without extra nested cleanup.
+### Why does it stop at 40 jobs?
 
----
+The feed endpoint currently lists 40 jobs per page, and page 1 and later are empty. A run with `results_wanted` above 40 still saves at most 40.
 
-## Proxy Configuration
+### How do I collect Japanese listings?
 
-For more stable larger runs, residential proxies are recommended:
-
-```json
-{
-  "proxyConfiguration": {
-    "useApifyProxy": true,
-    "apifyProxyGroups": ["RESIDENTIAL"]
-  }
-}
-```
-
----
-
-## Integrations
-
-Connect your dataset with:
-
-- **Google Sheets** — Review job listings in a spreadsheet.
-- **Airtable** — Build searchable recruiting or market-intelligence databases.
-- **Slack** — Send alerts for new matching openings.
-- **Webhooks** — Deliver datasets to custom services.
-- **Make** — Build automated reporting and notification scenarios.
-- **Zapier** — Trigger follow-up actions from new results.
-
-### Export Formats
-
-- **JSON** — For developers and automated workflows.
-- **CSV** — For spreadsheet analysis.
-- **Excel** — For business reporting.
-- **XML** — For system integrations.
-
----
-
-## Frequently Asked Questions
+Use `https://www.daijob.com/jobs/feed/0/feed.atom` as `startUrl`. Records are then tagged with `"locale": "ja"` and titles and descriptions stay in Japanese.
 
 ### Can I use a Daijob search URL?
-Yes. A Daijob search-result URL is the best starting point when you want a focused dataset for a specific query or filter combination.
 
-### Can I scrape a single job page?
-Yes. If `startUrl` points to a Daijob detail page, the actor returns the structured record for that job.
+No. Only Atom feed URLs are supported, and other Daijob URLs stop the run with an error that names a working feed URL. Search and detail pages are blocked for HTTP clients.
 
-### How many jobs can I collect?
-You can collect as many as are available within your selected page range and result limit. Increase `max_pages` when your search spans many result pages.
+### Can I run it on a schedule?
 
-### Why are some fields missing on certain jobs?
-Some Daijob listings do not publish every field. When the source page does not provide a section, that field is omitted from the dataset instead of being filled with empty values.
-
-### Are duplicate jobs removed?
-Yes. Jobs are deduplicated by unique listing identity before dataset output.
-
-### Does the actor include apply links?
-Yes. When available, the output includes direct Daijob apply links and save links.
-
----
+Yes. Create a schedule in Apify Console with the input you want, and each run overwrites only that run's dataset. Keep `results_wanted` at 40 to capture the full feed.
 
 ## Support
 
-For issues or feature requests, use the Apify Console support options for this actor.
+Open an issue on the Actor's GitHub repository or send a message through Apify Console. Include the run ID and the input you used so the problem can be reproduced.
 
-### Resources
+## Legal notice
 
-- [Apify Documentation](https://docs.apify.com/)
-- [Apify API Reference](https://docs.apify.com/api/v2)
-- [Scheduling Runs](https://docs.apify.com/platform/schedules)
-
----
-
-## Legal Notice
-
-This actor is intended for legitimate data collection, research, and monitoring use cases. Users are responsible for ensuring compliance with website terms of service and applicable laws, and for using collected data responsibly.
+Daijob publishes this feed for public consumption. Use the data for lawful purposes, respect Daijob's terms of service and robots policy, and do not republish full job descriptions without checking the source rights.

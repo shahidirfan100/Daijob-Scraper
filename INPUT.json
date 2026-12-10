@@ -1,6 +1,4 @@
 {
   "startUrl": "https://www.daijob.com/en/jobs/feed/0/feed.atom",
-  "collectDetails": false,
-  "results_wanted": 20,
-  "max_pages": 1
+  "results_wanted": 20
 }

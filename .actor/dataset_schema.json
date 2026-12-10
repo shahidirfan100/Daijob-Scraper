@@ -8,14 +8,8 @@
         "fields": [
           "title",
           "company",
-          "location",
-          "salary",
-          "job_types",
-          "industry",
-          "working_hours",
-          "english_level",
-          "japanese_level",
-          "job_contract_period",
+          "locale",
+          "updated_at",
           "url"
         ]
       },
@@ -30,32 +24,12 @@
             "label": "Company",
             "format": "text"
           },
-          "location": {
-            "label": "Location",
+          "locale": {
+            "label": "Locale",
             "format": "text"
           },
-          "salary": {
-            "label": "Salary",
-            "format": "text"
-          },
-          "job_types": {
-            "label": "Job Types",
-            "format": "text"
-          },
-          "industry": {
-            "label": "Industry",
-            "format": "text"
-          },
-          "english_level": {
-            "label": "English Level",
-            "format": "text"
-          },
-          "japanese_level": {
-            "label": "Japanese Level",
-            "format": "text"
-          },
-          "job_contract_period": {
-            "label": "Contract Period",
+          "updated_at": {
+            "label": "Updated",
             "format": "text"
           },
           "url": {

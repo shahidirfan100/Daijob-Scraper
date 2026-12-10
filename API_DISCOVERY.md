@@ -73,3 +73,9 @@ Detail pages provide the richer dataset needed for the rewrite:
 - Enrichment source: detail HTML pages fetched concurrently over HTTP
 - Transport: direct HTTP requests via Crawlee / got-scraping stack
 - Reason: this is the richest publicly accessible source discovered by URLScan and live inspection, and it avoids the broken Atom-feed pattern while still maximizing output fields.
+
+## Current state (2026-12-10)
+
+- Daijob now answers every HTML page (`/`, search results, detail pages) with an AWS WAF challenge response (`HTTP 202`, `gokuProps` script). The same response appeared with got-scraping, so this is a site change, not a client issue.
+- Only `/en/jobs/feed/0/feed.atom` and `/jobs/feed/0/feed.atom` return data without a browser. Each lists up to 40 jobs; `/feed/1/feed.atom` and later pages are empty.
+- The Actor was rewritten to read the Atom feed only, with impit as the HTTP client. Search and detail inputs were removed because they cannot succeed without a browser.

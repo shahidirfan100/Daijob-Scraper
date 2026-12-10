@@ -1,46 +1,30 @@
 {
   "title": "Daijob Scraper",
-  "description": "Scrape jobs from Daijob.com. Provide a single Daijob search URL or rely on internal search options configured in code. Actor paginates and optionally scrapes detail pages.",
+  "description": "Collect job listings from the Daijob Atom feed: title, company, description, and listing URL.",
   "type": "object",
   "schemaVersion": 1,
   "properties": {
     "startUrl": {
-      "title": "Start URL",
+      "title": "Feed URL",
       "type": "string",
-      "description": "Optional Daijob URL. If omitted, the actor uses the Daijob Atom feed endpoint.",
+      "description": "Daijob Atom feed URL. English and Japanese feeds are supported, for example https://www.daijob.com/jobs/feed/0/feed.atom. Defaults to the English feed.",
       "editor": "textfield",
       "prefill": "https://www.daijob.com/en/jobs/feed/0/feed.atom"
-    },
-    "collectDetails": {
-      "title": "Collect job details",
-      "type": "boolean",
-      "description": "Legacy option. Feed API extraction does not open detail pages.",
-      "editor": "checkbox",
-      "default": false,
-      "prefill": false
     },
     "results_wanted": {
       "title": "Maximum number of jobs",
       "type": "integer",
-      "description": "The maximum number of jobs to collect. Leave empty to collect all available jobs.",
+      "description": "The maximum number of jobs to collect. The feed currently lists up to 40 jobs.",
       "minimum": 1,
+      "maximum": 40,
       "default": 20,
       "prefill": 20,
       "editor": "number"
     },
-    "max_pages": {
-      "title": "Maximum number of pages",
-      "type": "integer",
-      "description": "Legacy option retained for compatibility.",
-      "minimum": 1,
-      "editor": "number",
-      "default": 1,
-      "prefill": 1
-    },
     "proxyConfiguration": {
       "title": "Proxy configuration",
       "type": "object",
-      "description": "Optional. Direct access works for the feed endpoint in most runs.",
+      "description": "Optional. The feed usually works without a proxy.",
       "editor": "proxy",
       "default": {}
     }
