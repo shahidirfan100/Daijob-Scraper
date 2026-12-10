@@ -147,6 +147,10 @@ used once per run for the cookie only; data requests are HTTP.
   pages are full document loads; no job-data XHR exists.
 - Search pages have no JSON-LD. Detail pages have one `JobPosting` JSON-LD
   block, but it covers a single job and does not replace the detail request.
+- Detail URL variants (`<id>.json`, `?format=json`, `?print=1`, `?amp`,
+  `?layout=simple`, `?ajax=1`, `/print`, `/amp`) all return the same 62 KB HTML;
+  `/api/job/<id>` and `/api/jobs/<id>` return 403. There is no light or JSON
+  detail endpoint.
 
 ## Performance notes
 

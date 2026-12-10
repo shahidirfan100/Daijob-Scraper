@@ -11,7 +11,7 @@ Collecting Daijob listings by hand means paging through results and copying fiel
 - Keyword search accepts a free-word query, so you can track roles such as engineer, marketing, or bilingual sales.
 - Location search understands Daijob's own hierarchy: regions such as Europe, countries such as Japan or Singapore, and Japanese prefectures such as Tokyo or Osaka.
 - Detail pages provide salary, English and Japanese levels, job type, industry, full description, working hours, holidays, nearest station, and apply and save links.
-- Turn detail collection off for a faster list with title, company, location, and salary from the result cards.
+- Detail collection is off by default, so a first run returns title, company, location, salary, and a description snippet without opening each job page.
 - Every record carries a stable `job_id` and canonical URL, so repeat runs are easy to compare and deduplicate.
 - Result pages are followed automatically, so a broad search can collect every matching job, not only the first page.
 
@@ -19,7 +19,7 @@ Collecting Daijob listings by hand means paging through results and copying fiel
 
 1. Enter a keyword, a location, or both. Leave both empty for the newest English-language jobs.
 2. Set `Maximum number of jobs`. Use `0` to collect every match.
-3. Keep `Collect job details` on for the full record, or turn it off for a quick list.
+3. Leave `Collect job details` off for the fastest run, or turn it on for full descriptions, requirements, and apply links.
 4. Click Start, then open the Dataset tab.
 
 The smallest useful input:
@@ -35,6 +35,8 @@ The smallest useful input:
 ## What data does it return?
 
 One dataset item is one job listing.
+
+With detail collection off (the default), each record contains `job_id`, `source`, `locale`, `url`, `search_url`, `title`, `company`, `location`, `salary`, `japanese_level`, and a description snippet. The remaining fields are added when `Collect job details` is on.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -76,7 +78,7 @@ Fields that Daijob does not publish for a job are omitted. Card-only records con
 | `location` | String | empty | Daijob location name: region, country, or Japanese prefecture. |
 | `startUrl` | String | English search page | Default English search page, or a custom English search result or job detail URL. A custom URL must be used alone; the default is ignored when a keyword or location is present. |
 | `results_wanted` | Integer | `40` | Maximum jobs to collect. `0` collects every match. |
-| `collectDetails` | Boolean | `true` | Open each job page for the full record. Off returns card data only. |
+| `collectDetails` | Boolean | `false` | Turn on to open each job page for the full record. Off returns card data only. |
 | `proxyConfiguration` | Object | Apify Proxy, residential Japan | Japanese proxy for the run. Replace it with your own Japanese proxy if you prefer. |
 
 Use one search mode per run: keyword, location, or a custom `startUrl`. The default `startUrl` is ignored when a keyword or location is present. A custom `startUrl` combined with a keyword or location stops the run with an error.
@@ -139,7 +141,7 @@ Fetch a single job:
 
 ## Sample output
 
-One record from a real run, with long sections shortened:
+One record from a real run with detail collection on, with long sections shortened:
 
 ```json
 {

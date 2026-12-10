@@ -35,8 +35,8 @@
     "collectDetails": {
       "title": "Collect job details",
       "type": "boolean",
-      "description": "Open each job page for salary, language levels, full description, and apply links. Turn off for a faster list with title, company, location, and salary.",
-      "default": true,
+      "description": "Off by default for speed. Turn on to open each job page for full description, requirements, language levels, and apply links.",
+      "default": false,
       "editor": "checkbox"
     },
     "proxyConfiguration": {

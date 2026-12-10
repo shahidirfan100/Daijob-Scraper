@@ -741,7 +741,7 @@ try {
         ? DEFAULT_RESULTS_WANTED
         : normalizeNumber(input.results_wanted, DEFAULT_RESULTS_WANTED, { min: 0 });
     const resultsLimit = resultsWanted === 0 ? Infinity : resultsWanted;
-    const collectDetails = input.collectDetails !== false;
+    const collectDetails = input.collectDetails === true;
 
     detailStore = await Actor.openKeyValueStore(DETAIL_STORE_NAME);
 
