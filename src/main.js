@@ -1,7 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { Actor, log } from 'apify';
 import { load } from 'cheerio';
 import { Impit } from 'impit';
-import { chromium } from 'playwright-core';
+import { chromium } from 'patchright';
 
 const DEFAULT_RESULTS_WANTED = 40;
 const DATASET_PUSH_BATCH_SIZE = 10;
@@ -167,13 +171,6 @@ function isWafChallenge(body) {
     return /gokuProps|awsWaf|Complete the security check|Human Verification/i.test(body);
 }
 
-function chromeExecutablePath() {
-    if (process.env.APIFY_DEFAULT_BROWSER_PATH) return process.env.APIFY_DEFAULT_BROWSER_PATH;
-    if (process.env.APIFY_CHROME_EXECUTABLE_PATH) return process.env.APIFY_CHROME_EXECUTABLE_PATH;
-    if (process.platform === 'win32') return 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-    return '/usr/bin/google-chrome';
-}
-
 function parseProxy(proxyUrl) {
     const url = new URL(proxyUrl);
     return {
@@ -215,18 +212,17 @@ let refreshPromise;
 let detailStore;
 
 async function acquireSession(url, proxyUrl) {
-    const browser = await chromium.launch({
-        executablePath: chromeExecutablePath(),
+    const profileDir = path.join(os.tmpdir(), `daijob-profile-${Date.now()}`);
+    const context = await chromium.launchPersistentContext(profileDir, {
+        channel: 'chrome',
         headless: false,
+        noViewport: true,
+        locale: 'en-US',
         args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
         ...(proxyUrl ? { proxy: parseProxy(proxyUrl) } : {}),
     });
 
     try {
-        const context = await browser.newContext({
-            locale: 'en-US',
-            viewport: { width: 1366, height: 900 },
-        });
         const page = await context.newPage();
         try {
             await page.goto(url, { waitUntil: 'domcontentloaded', timeout: BROWSER_TIMEOUT_MS });
@@ -263,7 +259,12 @@ async function acquireSession(url, proxyUrl) {
             html,
         };
     } finally {
-        await browser.close();
+        await context.close().catch(() => {});
+        try {
+            fs.rmSync(profileDir, { recursive: true, force: true });
+        } catch {
+            // The profile directory is temporary; cleanup failure is not fatal.
+        }
     }
 }
 

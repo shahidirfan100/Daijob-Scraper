@@ -5,7 +5,7 @@ COPY --chown=myuser:myuser package*.json ./
 RUN npm --quiet set progress=false \
     && npm install --omit=dev \
     && node -e "import('impit').then((m) => console.log('impit OK:', Object.keys(m)))" \
-    && node -e "import('playwright-core').then((m) => console.log('playwright OK:', typeof m.chromium))" \
+    && node -e "import('patchright').then((m) => console.log('patchright OK:', typeof m.chromium))" \
     && echo "Installed NPM packages:" \
     && (npm list --omit=dev --all || true) \
     && echo "Node.js version:" \

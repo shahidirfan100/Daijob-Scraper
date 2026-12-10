@@ -14,8 +14,9 @@ obtained once per run by a headful Chrome window.
 
 - Search: `GET https://www.daijob.com/en/jobs/search_result`
 - Detail: `GET https://www.daijob.com/{locale}/jobs/detail/{id}`
-- Bootstrap: headful Chrome navigates to the search URL, waits for the
-  challenge to clear, and the run keeps `aws-waf-token` + `user_record`.
+- Bootstrap: headful Patchright Chrome (persistent context, real Chrome channel)
+  navigates to the search URL, waits for the challenge to clear, and the run
+  keeps `aws-waf-token` + `user_record`.
 - A Japanese residential proxy is required on Apify Cloud. The default input
   uses Apify Proxy residential with country JP, and the same proxy URL is used
   for the browser and every impit request.
@@ -115,6 +116,8 @@ elements and 11 `job-section` blocks.
 | 5 | headful Chrome, then impit `chrome` + `aws-waf-token` (local IP) | **200**, 20 cards; detail 200, 11 sections |
 | 6 | headful Chrome on Apify Cloud (US IP), no proxy | CAPTCHA page did not clear in 60s |
 | 7 | headful Chrome on Apify Cloud + Apify Proxy residential JP, then impit `chrome` + token | **200**, 20 cards; detail 200; cloud run SUCCEEDED |
+| 8 | Patchright 1.65.2, persistent real Chrome, Apify residential (no country), then impit | CAPTCHA page did not clear (68s), run FAILED |
+| 9 | Patchright 1.65.2, persistent real Chrome, Apify residential JP, then impit | **200**, 2 detail records, run SUCCEEDED |
 
 Winner: row 7 on Apify Cloud, row 5 on a local/Japanese network. The browser is
 used once per run for the cookie only; data requests are HTTP.
@@ -128,6 +131,15 @@ used once per run for the cookie only; data requests are HTTP.
   error is retried once before failing.
 - 2026-12-10: cloud run without a proxy reached the CAPTCHA page and failed
   after 60s. Fix: default input uses Apify Proxy residential with country JP.
+- 2026-12-10: Patchright with Apify residential but no country still reached the
+  CAPTCHA page (68s) and failed. The JP exit is required, not the browser
+  version.
+- 2026-12-10: Scrapling 0.5.3 tested as a Python alternative. Its HTTP fetcher
+  with the WAF cookie returned the same 62 KB detail page in 0.7-1.1 s per
+  request; impit returned it in 0.2-0.8 s on a reused client. Without the
+  cookie, Scrapling got the same 202 challenge. A browser fetcher would add
+  browser work per page, so Scrapling offers no speed gain and would require a
+  Python port.
 
 ## Rejected candidates
 
